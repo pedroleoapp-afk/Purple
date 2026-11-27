@@ -195,8 +195,10 @@ select.field{appearance:auto}
 .menu-wrap{position:relative}
 .dots{background:none;border:0;width:36px;height:36px;border-radius:50%;font-size:20px;line-height:1;color:var(--muted)}
 .dots:hover{background:var(--hover)}
-.menu{position:absolute;right:0;top:42px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px;z-index:25;min-width:190px}
-.menu button{display:block;width:100%;text-align:left;background:none;border:0;padding:9px 12px;border-radius:8px;font-weight:600}
+.mem-search{margin:0 0 8px;height:38px;font-size:14.5px;padding:0 12px}
+.mem-list{max-height:min(460px, 55vh);overflow-y:auto;overscroll-behavior:contain;margin-right:-6px;padding-right:6px;scrollbar-width:thin}
+.menu{position:absolute;right:0;top:42px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px;z-index:25;min-width:190px}
+.menu button{display:block;width:100%;text-align:left;background:none;border:0;color:inherit;padding:9px 12px;border-radius:8px;font-weight:600}
 .menu button:hover{background:var(--hover)}
 .menu .danger{color:var(--danger)}
 .com-band{display:flex;align-items:center;gap:8px;padding:8px 16px;background:var(--mustard-soft);border-radius:13px 13px 0 0;font-weight:700;font-size:14px;color:var(--ink)}
@@ -641,7 +643,7 @@ details.rep-sec .g-table td{white-space:normal}
   <span class="grow"></span>
   <label class="search"><span class="sr">Buscar publicações</span><input id="search" type="search" placeholder="Buscar publicações"></label>
   <button class="bell" id="bellBtn" hidden aria-label="Notificações">🔔<span class="pill" id="bellCount" hidden></span></button>
-  <button class="coin-chip" id="coinChip" hidden title="Seus CRAcoins">🪙 <span id="coinVal">0</span></button>
+  <button class="coin-chip" id="coinChip" hidden title="Seus CRAcoins">💰 <span id="coinVal">0</span></button>
   <button class="top-admin" id="topAdmin" hidden>🔑 <span class="lbl">Acessos</span> <span class="pill" id="adminBadge" hidden></span></button>
   <div class="menu-wrap"><button class="me-chip" id="meChip" aria-haspopup="menu"><span id="meAvatar"></span><span class="nm" id="meName"></span></button></div>
 </header>
@@ -762,7 +764,8 @@ details.rep-sec .g-table td{white-space:normal}
     </div>
     <div class="panel" style="margin-top:14px">
       <h2 id="membersTitle">Membros</h2>
-      <div class="rank" id="members"></div>
+      <input class="field mem-search" id="memSearch" type="search" placeholder="Pesquisar pelo nome" aria-label="Pesquisar membros pelo nome">
+      <div class="rank mem-list" id="members"></div>
     </div>
   </aside>
 </div>
@@ -2420,7 +2423,7 @@ function renderCard(p, c){
   c.band.replaceChildren(
     h("span",{text: isKudos ? "👏 Elogio para " : isCom ? "📣 Comunicado" : isScheduled(p) ? "🕒 Agendado" : "📌 Publicação fixada"}),
     isKudos ? h("a",{class:"mention", href:"#", onclick:e => { e.preventDefault(); openProfile(p.to); }, text:prof(p.to).name}) : null,
-    isKudos && p.kudosRewarded ? h("span",{class:"tgt-tag", text:"🪙 +" + p.kudosRewarded.amount}) : null,
+    isKudos && p.kudosRewarded ? h("span",{class:"tgt-tag", text:"💰 +" + p.kudosRewarded.amount}) : null,
     isCom ? targetTag(p) : null,
     isScheduled(p) ? h("span",{class:"sched", text:"🕒 Publica em " + fmtDT(p.publishAt)}) : null,
     isCom && isExpired(p) ? h("span",{class:"sched", text:"⏹️ Destaque encerrado"}) : null,
@@ -2508,16 +2511,21 @@ function renderRank(){
     h("button",{onclick:() => openProfile(id)}, avatarEl(id,"sm"), h("span",{class:"nm", text:prof(id).name}), h("span",{class:"cnt", text:plural(n,"post","posts")})))
     : [h("p",{text:"Ninguém publicou nos últimos 30 dias."})]));
 }
+const normTxt = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 function renderMembers(){
   const list = [...S.members.values()].filter(m => (apr(m.userId) || {}).status === "aprovado")
     .sort((a,b) => (a.displayName||"").localeCompare(b.displayName||"", "pt-BR"));
   $("membersTitle").textContent = "Membros (" + list.length + ")";
-  $("members").replaceChildren(...(list.length ? list.slice(0,12).map(m => {
+  const q = normTxt(($("memSearch") || {}).value || "");
+  const shown = q ? list.filter(m => { const p = prof(m.userId); return normTxt([p.name, p.setor, p.cargo, p.email].join(" ")).includes(q); }) : list;
+  if (q && !shown.length){ $("members").replaceChildren(h("p",{class:"muted", style:"margin:4px 0", text:"Ninguém encontrado."})); return; }
+  $("members").replaceChildren(...(shown.length ? shown.map(m => {
     const p = prof(m.userId);
     return h("button",{onclick:() => openProfile(m.userId), title:p.email}, avatarEl(m.userId,"sm"),
       h("span",{style:"min-width:0"}, h("div",{class:"nm",text:p.name}), h("div",{class:"em",text:[p.cargo, p.setor].filter(Boolean).join(" · ") || p.email})));
   }) : [h("p",{text:"Ninguém entrou ainda."})]));
 }
+(() => { const ms = $("memSearch"); if (ms) ms.addEventListener("input", () => renderMembers()); })();
 function renderChip(){
   const chip = $("filterChip");
   const labels = {image:"Mostrando só fotos", video:"Mostrando só vídeos", link:"Mostrando só links", mine:"Mostrando suas publicações", com:"Mostrando comunicados", poll:"Mostrando enquetes"};
@@ -2555,7 +2563,7 @@ function weekdaysInMonth(mk){ const [y,m] = mk.split("-").map(Number); const las
 const msOfDate = ds => new Date(ds + "T00:00:00-03:00").getTime();
 const fmtD = ds => { const [y,m,d] = dParts(ds); return String(d).padStart(2,"0") + "/" + String(m).padStart(2,"0") + "/" + y; };
 const fmtMs = ms => new Intl.DateTimeFormat("pt-BR", {day:"2-digit", month:"2-digit", year:"numeric", hour:"2-digit", minute:"2-digit", timeZone:"America/Sao_Paulo"}).format(ms);
-const coins = n => "🪙 " + (n || 0).toLocaleString("pt-BR");
+const coins = n => "💰 " + (n || 0).toLocaleString("pt-BR");
 const MONTHS = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
 const daysBetween = (a, b) => Math.round((msOfDate(b) - msOfDate(a)) / 86400000);
 const lastOfMonth = ds => { const [y, m] = dParts(ds); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0,10); };
@@ -3431,7 +3439,7 @@ function computeNotifs(){
   for (const n of S.nudges || []) if ((n.users || []).includes(me)){ const p = postById(n.postId); if (p && !ackedBy(p.id, me)) out.push({at:n.at, icon:"🔔", text:"Lembrete da gestão: leia o comunicado \"" + plainTxt(p.title || p.text || "").slice(0, 60) + "\"", go:() => openDetail(p.id)}); }
   for (const v of S.storyviews || []) if (v.react && v.user !== me){ const st = (S.stories || []).find(x => x.id === v.storyId); if (st && st.author === me) out.push({at:v.reactAt || v.at, icon:v.react, text:prof(v.user).name + " reagiu " + v.react + " ao seu story", go:() => openStoryViewer([st], 0)}); }
   for (const p of S.posts) if (typeOf(p) === "poll" && p.poll && p.poll.closesAt && p.poll.closesAt <= Date.now() && p.author !== me && (S.votes.get(p.id) || []).some(v => v.user === me)) out.push({at:p.poll.closesAt, icon:"📊", text:"Enquete encerrada, veja o resultado: " + plainTxt(p.text || "").slice(0, 60), go:() => openDetail(p.id)});
-  for (const b of S.bonus) if (b.user === me && b.by !== me) out.push({at:b.at, icon:"🪙", text:(b.amount >= 0 ? "Você ganhou " : "Ajuste de ") + Math.abs(b.amount) + " CRAcoins" + (b.reason ? ": " + b.reason : ""), go:() => openGame("extrato")});
+  for (const b of S.bonus) if (b.user === me && b.by !== me) out.push({at:b.at, icon:"💰", text:(b.amount >= 0 ? "Você ganhou " : "Ajuste de ") + Math.abs(b.amount) + " CRAcoins" + (b.reason ? ": " + b.reason : ""), go:() => openGame("extrato")});
   if (canManage()){
     for (const [id, m] of S.members) if (id !== me && !apr(id)) out.push({at:m.joinedAt || m.updatedAt || 0, icon:"🔑", text:"Nova solicitação de acesso: " + (m.displayName || m.email), go:() => openAdmin()});
     for (const c of S.claims) if (c.status === "pendente") out.push({at:c.at, icon:"⏳", text:prof(c.user).name + " concluiu uma tarefa que precisa de aprovação", go:() => openGame("aprovacoes")});
