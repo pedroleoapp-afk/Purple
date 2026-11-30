@@ -424,6 +424,24 @@ select.field{appearance:auto}
 .notif .nt{flex:1;font-size:14.5px}
 .notif .nt small{display:block;color:var(--muted);font-size:12.5px}
 a.mention{color:var(--pine);font-weight:700;text-decoration:none}
+a.mention.team{background:var(--mustard-soft);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.mention-pop .team-ico{width:24px;height:24px;display:inline-grid;place-items:center;font-size:16px}
+.repost-wrap:empty{display:none}
+.act-repost{white-space:nowrap}
+.act-repost.on{color:var(--pine)}
+.act-repost .cnt{font-variant-numeric:tabular-nums}
+@media (max-width:480px){.act-repost .lbl{display:none}}
+.repost-wrap{padding:0 16px 10px}
+.rp-embed{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:14px;background:var(--sunk);color:var(--ink);padding:12px 14px;cursor:pointer;font:inherit}
+.rp-embed:hover{border-color:var(--muted)}
+.rp-embed .rp-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:14px}
+.rp-embed .rp-head b{font-weight:700}
+.rp-embed .rp-head small{color:var(--muted)}
+.rp-embed .rp-title{font-family:var(--display);font-weight:800;font-size:18px;margin:2px 0 4px}
+.rp-embed .rp-text{font-size:15px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.rp-embed .rp-img{margin-top:8px;width:100%;max-height:320px;object-fit:cover;border-radius:10px;display:block}
+.rp-embed .rp-more{margin-top:6px;font-size:13px;color:var(--muted);font-weight:700}
+.rp-gone{border:1px dashed var(--line);border-radius:14px;padding:12px 14px;color:var(--muted);font-size:14px}
 a.mention:hover{text-decoration:underline}
 .mention-pop{position:fixed;z-index:90;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:4px;min-width:220px;max-width:320px}
 .mention-pop button{display:flex;gap:8px;align-items:center;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:7px 8px;font-weight:600}
@@ -1616,7 +1634,8 @@ function inlineImg(p, img){
 function tileEl(p){
   const t = typeOf(p);
   const rs = (S.reactions.get(p.id) || []).length, cs = (S.comments.get(p.id) || []).length;
-  const label = (t === "comunicado" ? "Comunicado: " : t === "poll" ? "Enquete: " : t === "kudos" ? "Elogio para " + prof(p.to).name + ": " : "Publicação: ") + plainTxt(p.title || p.text || "foto");
+  const rpo = p.repostOf ? postById(p.repostOf) : null;
+  const label = (p.repostOf ? "Republicação: " : t === "comunicado" ? "Comunicado: " : t === "poll" ? "Enquete: " : t === "kudos" ? "Elogio para " + prof(p.to).name + ": " : "Publicação: ") + plainTxt(p.title || p.text || (rpo ? rpo.title || rpo.text || "" : "foto"));
   const tile = h("button",{class:"tile", "aria-label":label + ", " + when(p.createdAt), onclick:() => openDetail(p.id)});
   const m = p.media;
   if (m && m.kind === "image"){
@@ -2093,7 +2112,7 @@ $("publish").onclick = async () => {
     if (pubMs && pubMs > Date.now() + 60000) post.publishAt = pubMs;
     if (expMs){ if (expMs <= (pubMs || Date.now())){ setStatus("A data de saída do destaque precisa ser depois da publicação.", true); return; } post.expiresAt = expMs; }
   }
-  post.mentions = computeMentions(text);
+  post.mentions = computeMentions(text); post.teams = computeTeams(text);
   if (link) post.link = link;
   const btn = $("publish"); btn.disabled = true; setStatus("Publicando…");
   try {
@@ -2173,7 +2192,7 @@ async function togglePin(p){ try { await S.db.doc("posts/" + p.id).update({pinne
 async function addComment(postId, ta, btn){
   const text = ta.value.trim(); if (!text) return;
   btn.disabled = true;
-  try { await S.db.doc("comments/" + uid()).set({postId, author:S.meId, text, createdAt:Date.now(), mentions:computeMentions(text)}); ta.value = ""; autoGrow(ta); S.expanded.add(postId); }
+  try { await S.db.doc("comments/" + uid()).set({postId, author:S.meId, text, createdAt:Date.now(), mentions:computeMentions(text), teams:computeTeams(text)}); ta.value = ""; autoGrow(ta); S.expanded.add(postId); }
   catch(e){ if (isDenied(e)) readOnly(); else toast("Não foi possível enviar o comentário."); }
   finally { btn.disabled = !ta.value.trim(); }
 }
@@ -2403,7 +2422,9 @@ function buildCard(p){
   const pickSr = h("button",{class:"sr", onclick:() => openPicker(p.id, actions), text:"Escolher outra reação"});
   const ta = h("textarea",{rows:"1", maxlength:"1000", placeholder:"Escreva um comentário…", "aria-label":"Comentário"});
   const commentBtn = h("button",{class:"act", onclick:() => { S.expanded.add(p.id); renderAll(); ta.focus(); }}, h("span",{class:"i","aria-hidden":"true",text:"💬"}), "Comentar");
-  actions.append(reactBtn, pickSr, commentBtn);
+  const repostBtn = h("button",{class:"act act-repost", onclick:() => startRepost(p)});
+  actions.append(reactBtn, pickSr, commentBtn, repostBtn);
+  const repost = h("div",{class:"repost-wrap"});
   const comments = h("div",{class:"p-comments"});
   const list = h("div",{style:"display:flex;flex-direction:column;gap:8px"});
   const send = h("button",{class:"send", text:"Publicar", disabled:true});
@@ -2414,8 +2435,8 @@ function buildCard(p){
   const meSlot = h("span");
   const form = h("div",{class:"cform"}, meSlot, h("div",{class:"cwrap"}, h("div",{class:"box"}, ta, send), fmtBar(() => ta)));
   comments.append(list, form);
-  card.append(band, head, title, text, poll, ...(media ? [media] : []), ...(link ? [link] : []), ackBox, stats, actions, comments);
-  return {card, band, head, title, text, poll, ackBox, stats, reactBtn, list, form, meSlot, key: cardKey(p)};
+  card.append(band, head, title, text, repost, poll, ...(media ? [media] : []), ...(link ? [link] : []), ackBox, stats, actions, comments);
+  return {card, band, head, title, text, repost, repostBtn, poll, ackBox, stats, reactBtn, list, form, meSlot, key: cardKey(p)};
 }
 const cardKey = p => JSON.stringify(p.media || null) + (p.link || "") + typeOf(p);
 
@@ -2425,9 +2446,9 @@ function renderCard(p, c){
   const isCom = t === "comunicado", isKudos = t === "kudos";
   c.card.classList.toggle("com", isCom); c.card.classList.toggle("kudos", isKudos);
   c.band.classList.toggle("kudos-band", isKudos);
-  c.band.hidden = !isCom && !effPinned(p) && !isKudos && !isScheduled(p);
+  c.band.hidden = !isCom && !effPinned(p) && !isKudos && !isScheduled(p) && !p.repostOf;
   c.band.replaceChildren(
-    h("span",{text: isKudos ? "👏 Elogio para " : isCom ? "📣 Comunicado" : isScheduled(p) ? "🕒 Agendado" : "📌 Publicação fixada"}),
+    h("span",{text: isKudos ? "👏 Elogio para " : isCom ? "📣 Comunicado" : isScheduled(p) ? "🕒 Agendado" : effPinned(p) ? "📌 Publicação fixada" : "🔁 " + a.name + " republicou"}),
     isKudos ? h("a",{class:"mention", href:"#", onclick:e => { e.preventDefault(); openProfile(p.to); }, text:prof(p.to).name}) : null,
     isKudos && p.kudosRewarded ? h("span",{class:"tgt-tag", text:"💰 +" + p.kudosRewarded.amount}) : null,
     isCom ? targetTag(p) : null,
@@ -2457,7 +2478,8 @@ function renderCard(p, c){
   const srcKey = (p.text || "") + "|" + (p.mentions || []).join(",");
   if (c.text.dataset.src !== srcKey){ c.text.replaceChildren(...rich(p.text, p.mentions)); c.text.dataset.src = srcKey; }
   c.text.hidden = !p.text;
-  c.text.classList.toggle("big", t === "post" && !!p.text && p.text.length <= 90 && !p.media && !p.link);
+  renderRepost(p, c);
+  c.text.classList.toggle("big", t === "post" && !p.repostOf && !!p.text && p.text.length <= 90 && !p.media && !p.link);
   c.text.style.fontWeight = t === "poll" ? "700" : "";
   c.poll.replaceChildren(t === "poll" && p.poll ? pollEl(p) : "");
   c.ackBox.replaceChildren(ackEl(p) || "");
@@ -3291,17 +3313,39 @@ function renderCelebCard(){
 
 /* ---------- menções ---------- */
 function mentionList(){ return approvedIds().map(id => ({id, name:prof(id).name})).filter(x => x.name && x.name.length > 2).sort((a, b) => b.name.length - a.name.length); }
+/* Marcar um time inteiro: @Time Matrícula marca todas as pessoas aprovadas do setor */
+const teamLabel = s => "Time " + s.replace(/^CSC - /, "");
+const teamMembers = s => approvedIds().filter(id => prof(id).setor === s);
+function computeTeams(text){
+  const low = (text || "").toLowerCase();
+  return SETORES.filter(s => low.includes("@" + teamLabel(s).toLowerCase()));
+}
 function computeMentions(text){
   const low = (text || "").toLowerCase(), out = new Set();
   for (const m of mentionList()) if (low.includes("@" + m.name.toLowerCase())) out.add(m.id);
+  for (const s of computeTeams(text)) for (const id of teamMembers(s)) out.add(id);
   return [...out];
+}
+function openTeam(s){
+  const ids = teamMembers(s).sort((a, b) => prof(a).name.localeCompare(prof(b).name, "pt-BR"));
+  openModal([h("h2",{style:"font-size:24px", text:"👥 " + teamLabel(s) + " (" + ids.length + ")"}),
+    h("p",{class:"muted", style:"margin:0 0 10px", text:"Todas estas pessoas foram marcadas e receberam a notificação."}),
+    h("div",{class:"rank"}, ids.length ? ids.map(id => h("button",{onclick:() => openProfile(id)}, avatarEl(id, "sm"),
+      h("span",{style:"min-width:0"}, h("div",{class:"nm", text:prof(id).name}), h("div",{class:"em", text:prof(id).cargo || ""})))) : [h("p",{text:"Ninguém neste time ainda."})])], teamLabel(s));
 }
 function mentionize(str, ids){
   const names = (ids || []).map(id => prof(id).name).filter(Boolean);
-  if (!names.length) return [document.createTextNode(str)];
-  const re = new RegExp("@(" + names.map(escRe).join("|") + ")", "gi"), out = []; let last = 0, m;
+  const teams = computeTeams(str);
+  if (!names.length && !teams.length) return [document.createTextNode(str)];
+  const alts = teams.map(teamLabel).concat(names).sort((a, b) => b.length - a.length);
+  const re = new RegExp("@(" + alts.map(escRe).join("|") + ")", "gi"), out = []; let last = 0, m;
   while ((m = re.exec(str))){
     if (m.index > last) out.push(document.createTextNode(str.slice(last, m.index)));
+    const team = teams.find(s => teamLabel(s).toLowerCase() === m[1].toLowerCase());
+    if (team){
+      out.push(h("a",{class:"mention team", href:"#", title:"Ver quem faz parte do " + teamLabel(team), onclick:e => { e.preventDefault(); openTeam(team); }, text:"👥 " + m[0]}));
+      last = m.index + m[0].length; continue;
+    }
     const id = ids.find(i => prof(i).name.toLowerCase() === m[1].toLowerCase());
     out.push(h("a",{class:"mention", href:"#", onclick:e => { e.preventDefault(); if (id) openProfile(id); }, text:m[0]}));
     last = m.index + m[0].length;
@@ -3344,7 +3388,9 @@ function attachMention(ta){
     close();
     if (!m) return;
     const q = m[2].toLowerCase();
-    const opts = mentionList().filter(x => x.id !== S.meId && x.name.toLowerCase().split(" ").some((_, i, arr) => arr.slice(i).join(" ").startsWith(q))).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")).slice(0, 6);
+    const matchQ = name => name.toLowerCase().split(" ").some((_, i, arr) => arr.slice(i).join(" ").startsWith(q));
+    const teamOpts = SETORES.filter(s => teamMembers(s).length && (matchQ(teamLabel(s)) || normTxt(teamLabel(s)).split(" ").some(w => w.startsWith(normTxt(q))))).map(s => ({team:s, name:teamLabel(s)})).slice(0, 7);
+    const opts = teamOpts.concat(mentionList().filter(x => x.id !== S.meId && matchQ(x.name)).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")).slice(0, 6));
     if (!opts.length) return;
     const r = ta.getBoundingClientRect();
     mentionPop = h("div",{class:"mention-pop", style:"left:" + Math.max(8, r.left) + "px;top:" + (r.bottom + 4) + "px"},
@@ -3353,7 +3399,7 @@ function attachMention(ta){
         const start = pos - m[2].length - 1;
         ta.value = ta.value.slice(0, start) + "@" + o.name + " " + ta.value.slice(pos);
         const np = start + o.name.length + 2; ta.setSelectionRange(np, np); ta.dispatchEvent(new Event("input")); close(); ta.focus();
-      }}, avatarEl(o.id, "xs"), h("span",{text:o.name}))));
+      }}, o.team ? h("span",{class:"team-ico", text:"👥"}) : avatarEl(o.id, "xs"), h("span",{text:o.team ? o.name + " · " + plural(teamMembers(o.team).length, "pessoa", "pessoas") : o.name}))));
     document.body.append(mentionPop);
   });
 }
@@ -3365,17 +3411,17 @@ function editPost(p){
   fields.push({key:"text", label: typeOf(p) === "poll" ? "Pergunta" : "Texto", type:"textarea", value:p.text || "", max:"3000", fmt:true});
   if (p.link !== undefined) fields.push({key:"link", label:"Link", value:p.link || ""});
   openForm({title:"Editar publicação", fields, onSubmit: async v => {
-    const patch = {text:(v.text || "").trim(), editedAt:Date.now(), mentions:computeMentions(v.text)};
+    const patch = {text:(v.text || "").trim(), editedAt:Date.now(), mentions:computeMentions(v.text), teams:computeTeams(v.text)};
     if (typeOf(p) === "comunicado"){ if (!v.title.trim()) return "Informe o título."; patch.title = v.title.trim(); }
     if (p.link !== undefined){ let l = (v.link || "").trim(); if (l && !/^https?:\/\//i.test(l)) l = "https://" + l; patch.link = l; }
-    if (!patch.text && !p.media && !patch.link && typeOf(p) !== "comunicado") return "A publicação não pode ficar vazia.";
+    if (!patch.text && !p.media && !patch.link && !p.repostOf && typeOf(p) !== "comunicado") return "A publicação não pode ficar vazia.";
     await S.db.doc("posts/" + p.id).update(patch); toast("Publicação editada.");
   }});
 }
 function editComment(cm){
   openForm({title:"Editar comentário", fields:[{key:"text", label:"Comentário", type:"textarea", value:cm.text, max:"1000", fmt:true}], onSubmit: async v => {
     const t = v.text.trim(); if (!t) return "O comentário não pode ficar vazio.";
-    await S.db.doc("comments/" + cm.id).update({text:t, editedAt:Date.now(), mentions:computeMentions(t)}); toast("Comentário editado.");
+    await S.db.doc("comments/" + cm.id).update({text:t, editedAt:Date.now(), mentions:computeMentions(t), teams:computeTeams(t)}); toast("Comentário editado.");
   }});
 }
 const REPORT_REASONS = [["ofensivo","Conteúdo ofensivo ou desrespeitoso"],["dados","Expõe dados pessoais de alunos ou colegas"],["falso","Informação falsa ou enganosa"],["spam","Spam ou fora do tema"],["outro","Outro motivo"]];
@@ -3425,13 +3471,17 @@ function computeNotifs(){
     if (p.author !== me && (t === "comunicado" || t === "poll") && (!tg.length || tg.includes(st)))
       out.push({at, icon: t === "comunicado" ? "📣" : "📊", text:(t === "comunicado" ? "Novo comunicado: " : "Nova enquete: ") + plainTxt(p.title || p.text || "").slice(0, 80), go:() => openDetail(p.id)});
     if (t === "kudos" && p.to === me) out.push({at, icon:"👏", text:prof(p.author).name + " te enviou um elogio", go:() => openDetail(p.id)});
-    if (p.author !== me && (p.mentions || []).includes(me)) out.push({at, icon:"💬", text:prof(p.author).name + " mencionou você numa publicação", go:() => openDetail(p.id)});
+    const myTeam = prof(me).setor;
+    if (p.author !== me && myTeam && (p.teams || []).includes(myTeam)) out.push({at, icon:"👥", text:prof(p.author).name + " marcou o seu time (" + myTeam.replace(/^CSC - /, "") + ") numa publicação", go:() => openDetail(p.id)});
+    else if (p.author !== me && (p.mentions || []).includes(me)) out.push({at, icon:"💬", text:prof(p.author).name + " mencionou você numa publicação", go:() => openDetail(p.id)});
+    if (p.repostOf && p.author !== me){ const o = postById(p.repostOf); if (o && o.author === me) out.push({at, icon:"🔁", text:prof(p.author).name + " republicou sua publicação", go:() => openDetail(p.id)}); }
   }
   for (const [pid, list] of S.comments){
     const p = postById(pid); if (!p || !canSeePost(p)) continue;
     for (const cm of list){
       if (cm.author === me) continue;
-      if ((cm.mentions || []).includes(me)) out.push({at:cm.createdAt, icon:"💬", text:prof(cm.author).name + " mencionou você num comentário", go:() => openDetail(pid)});
+      if (prof(me).setor && (cm.teams || []).includes(prof(me).setor) && cm.author !== me) out.push({at:cm.createdAt, icon:"👥", text:prof(cm.author).name + " marcou o seu time (" + prof(me).setor.replace(/^CSC - /, "") + ") num comentário", go:() => openDetail(pid)});
+      else if ((cm.mentions || []).includes(me)) out.push({at:cm.createdAt, icon:"💬", text:prof(cm.author).name + " mencionou você num comentário", go:() => openDetail(pid)});
       else if (p.author === me) out.push({at:cm.createdAt, icon:"🗨️", text:prof(cm.author).name + " comentou: \"" + plainTxt(cm.text).slice(0, 60) + "\"", go:() => openDetail(pid)});
     }
   }
@@ -4050,8 +4100,8 @@ function repCtx(win){
   const firstPres = S.presence.reduce((m, p) => (!m || p.date < m) ? p.date : m, "");
   return {win, allC, allR, now:Date.now(), firstPres};
 }
-const kindLabel = x => { const t = typeOf(x); return t === "kudos" ? "Elogio" : t === "comunicado" ? "Comunicado" : t === "poll" ? "Enquete" : x.media && x.media.kind === "image" ? "Foto" : x.media && x.media.kind === "video" ? "Vídeo" : x.link ? "Link" : "Texto"; };
-const POST_KINDS = ["Texto","Foto","Vídeo","Link","Comunicado","Enquete","Elogio"];
+const kindLabel = x => { const t = typeOf(x); if (x.repostOf) return "Republicação"; return t === "kudos" ? "Elogio" : t === "comunicado" ? "Comunicado" : t === "poll" ? "Enquete" : x.media && x.media.kind === "image" ? "Foto" : x.media && x.media.kind === "video" ? "Vídeo" : x.link ? "Link" : "Texto"; };
+const POST_KINDS = ["Texto","Foto","Vídeo","Link","Comunicado","Enquete","Elogio","Republicação"];
 const shortTxt = x => plainTxt((x && (x.title || x.text || x.link)) || (x && x.media ? "(foto/vídeo)" : "")).replace(/\s+/g, " ").slice(0, 100);
 const CLAIM_ST = {aprovado:"Concluída", pendente:"Aguardando aprovação", recusado:"Recusada", estornado:"Estornada"};
 function activityOf(id, ctx){
@@ -4702,6 +4752,49 @@ function cleanupSection(){
     h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},
       h("button",{class:"btn ghost sm", onclick:downloadBackup, text:"1. Baixar backup"}),
       h("button",{class:"btn sm", style:"background:var(--danger);color:#fff", onclick:cleanupForm, text:"2. Limpar base de publicações"})));
+}
+
+
+/* ---------- republicar ---------- */
+const repostTarget = p => (p.repostOf && postById(p.repostOf)) || p;
+const canRepost = p => { const t = repostTarget(p); return S.canWrite && !!S.meId && t.author !== S.meId && !isScheduled(t) && ["post","kudos"].includes(typeOf(t)) && canSeePost(t); };
+const repostCount = id => S.posts.filter(x => x.repostOf === id).length;
+function renderRepost(p, c){
+  const n = repostCount(repostTarget(p).id);
+  c.repostBtn.hidden = !canRepost(p) && !n;
+  c.repostBtn.disabled = !canRepost(p);
+  const mineRp = S.posts.some(x => x.repostOf === repostTarget(p).id && x.author === S.meId);
+  c.repostBtn.classList.toggle("on", mineRp);
+  c.repostBtn.setAttribute("aria-label", (mineRp ? "Você republicou" : "Republicar") + (n ? ", " + n + (n === 1 ? " republicação" : " republicações") : ""));
+  c.repostBtn.replaceChildren(h("span",{class:"i","aria-hidden":"true",text:"🔁"}), h("span",{class:"lbl", text: mineRp ? "Republicado" : "Republicar"}), n ? h("span",{class:"cnt", text:" " + n}) : "");
+  if (!p.repostOf){ if (c.repost.firstChild) c.repost.replaceChildren(); return; }
+  const o = postById(p.repostOf);
+  const key = o ? o.id + "|" + (o.editedAt || 0) + "|" + (o.text || "").length + "|" + canSeePost(o) : "gone";
+  if (c.repost.dataset.k === key) return;
+  c.repost.dataset.k = key;
+  if (!o || !canSeePost(o) || isScheduled(o)){ c.repost.replaceChildren(h("div",{class:"rp-gone", text:"🔁 A publicação original não está mais disponível."})); return; }
+  const kids = [h("div",{class:"rp-head"}, avatarEl(o.author, "xs"), h("b",{text:prof(o.author).name}), h("small",{text:"· " + when(pubAt(o)) + (typeOf(o) === "kudos" ? " · 👏 elogio para " + prof(o.to).name : "")}))];
+  if (o.title) kids.push(h("div",{class:"rp-title"}, ...fmtNodes(o.title)));
+  if (o.text) kids.push(h("div",{class:"rp-text"}, ...rich(o.text, o.mentions)));
+  if (o.media && o.media.kind === "image"){ const img = h("img",{class:"rp-img", alt:"Foto da publicação original", loading:"lazy"}); if (o.media.assetId) img.src = "/_blob/" + o.media.assetId; else inlineImg(o, img); kids.push(img); }
+  else if (o.media) kids.push(h("div",{class:"rp-more", text:"▶ Contém um vídeo"}));
+  if (o.link) kids.push(h("div",{class:"rp-more", text:"🔗 " + o.link.replace(/^https?:\/\//, "").slice(0, 60)}));
+  kids.push(h("div",{class:"rp-more", text:"Ver publicação original ›"}));
+  c.repost.replaceChildren(h("div",{class:"rp-embed", role:"link", tabindex:"0", "aria-label":"Abrir a publicação original de " + prof(o.author).name, onclick:e => { if (e.target.closest("a")) return; openDetail(o.id); }, onkeydown:e => { if (e.key === "Enter" && e.target === e.currentTarget) openDetail(o.id); }}, ...kids));
+}
+function startRepost(p){
+  const o = repostTarget(p);
+  if (!canRepost(p)){ toast(o.author === S.meId ? "Você não pode republicar a própria publicação." : "Esta publicação não pode ser republicada."); return; }
+  if (S.posts.some(x => x.repostOf === o.id && x.author === S.meId)){ toast("Você já republicou esta publicação."); return; }
+  openForm({title:"🔁 Republicar", intro:"A publicação de " + prof(o.author).name + " vai aparecer no feed com o seu nome. Se quiser, escreva algo sobre ela.", submit:"Republicar",
+    fields:[{key:"text", label:"Seu comentário (opcional)", type:"textarea", value:"", max:"1000", fmt:true}],
+    onSubmit: async v => {
+      const text = (v.text || "").trim();
+      const post = {author:S.meId, text, createdAt:Date.now(), type:"post", repostOf:o.id, mentions:computeMentions(text), teams:computeTeams(text)};
+      try { await S.db.doc("posts/" + uid()).set(post); toast("Publicação republicada."); }
+      catch(e){ return "Não foi possível republicar (" + authMsg(e).replace(/\.$/, "") + ")."; }
+      return "";
+    }});
 }
 
 function renderAll(){
