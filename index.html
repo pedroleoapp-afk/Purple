@@ -443,7 +443,7 @@ a.mention.team{background:var(--mustard-soft);border-radius:999px;padding:1px 8p
 .rp-embed .rp-more{margin-top:6px;font-size:13px;color:var(--muted);font-weight:700}
 .rp-gone{border:1px dashed var(--line);border-radius:14px;padding:12px 14px;color:var(--muted);font-size:14px}
 a.mention:hover{text-decoration:underline}
-.mention-pop{position:fixed;z-index:90;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:4px;min-width:220px;max-width:320px}
+.mention-pop{position:fixed;z-index:90;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:4px;min-width:220px;max-width:320px;overflow-y:auto;overscroll-behavior:contain}
 .mention-pop button{display:flex;gap:8px;align-items:center;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:7px 8px;font-weight:600}
 .mention-pop button:hover{background:var(--hover)}
 .edited{color:var(--muted);font-size:12px;font-weight:600}
@@ -3392,8 +3392,7 @@ function attachMention(ta){
     const teamOpts = SETORES.filter(s => teamMembers(s).length && (matchQ(teamLabel(s)) || normTxt(teamLabel(s)).split(" ").some(w => w.startsWith(normTxt(q))))).map(s => ({team:s, name:teamLabel(s)})).slice(0, 7);
     const opts = teamOpts.concat(mentionList().filter(x => x.id !== S.meId && matchQ(x.name)).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")).slice(0, 6));
     if (!opts.length) return;
-    const r = ta.getBoundingClientRect();
-    mentionPop = h("div",{class:"mention-pop", style:"left:" + Math.max(8, r.left) + "px;top:" + (r.bottom + 4) + "px"},
+    mentionPop = h("div",{class:"mention-pop"},
       opts.map(o => h("button",{type:"button", onmousedown:e => {
         e.preventDefault();
         const start = pos - m[2].length - 1;
@@ -3401,8 +3400,25 @@ function attachMention(ta){
         const np = start + o.name.length + 2; ta.setSelectionRange(np, np); ta.dispatchEvent(new Event("input")); close(); ta.focus();
       }}, o.team ? h("span",{class:"team-ico", text:"👥"}) : avatarEl(o.id, "xs"), h("span",{text:o.team ? o.name + " · " + plural(teamMembers(o.team).length, "pessoa", "pessoas") : o.name}))));
     document.body.append(mentionPop);
+    placeMentionPop(ta);
+    requestAnimationFrame(() => placeMentionPop(ta));
   });
 }
+/* posiciona a lista de sugestões logo abaixo do campo (ou acima, se não couber), depois que o campo terminou de mudar de tamanho */
+function placeMentionPop(ta){
+  if (!mentionPop || !ta.isConnected) return;
+  const r = ta.getBoundingClientRect(), vh = window.innerHeight, vw = window.innerWidth;
+  const below = vh - r.bottom - 12, above = r.top - 12;
+  const useAbove = below < 180 && above > below;
+  const room = Math.max(120, useAbove ? above : below);
+  mentionPop.style.maxHeight = Math.min(360, room) + "px";
+  const w = mentionPop.offsetWidth || 260;
+  mentionPop.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + "px";
+  if (useAbove){ mentionPop.style.top = ""; mentionPop.style.bottom = (vh - r.top + 4) + "px"; }
+  else { mentionPop.style.bottom = ""; mentionPop.style.top = (r.bottom + 4) + "px"; }
+}
+window.addEventListener("scroll", () => { const a = document.activeElement; if (mentionPop && a && a.tagName === "TEXTAREA") placeMentionPop(a); }, {passive:true});
+window.addEventListener("resize", () => { const a = document.activeElement; if (mentionPop && a && a.tagName === "TEXTAREA") placeMentionPop(a); });
 
 /* ---------- edição e denúncia ---------- */
 function editPost(p){
