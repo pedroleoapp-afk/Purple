@@ -216,6 +216,40 @@ select.field{appearance:auto}
 .p-media{background:#000;position:relative;user-select:none}
 .p-media img,.p-media video{width:100%;max-height:640px;object-fit:contain;margin:0 auto}
 .p-media .ph{padding:60px 16px;text-align:center;color:#bbb;font-size:14px}
+.p-media{cursor:zoom-in}
+.p-media .zoom-b{position:absolute;right:10px;bottom:10px;width:36px;height:36px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:18px;line-height:1;cursor:pointer;opacity:.85}
+.p-media .zoom-b:hover{opacity:1}
+.car-track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+.car-track::-webkit-scrollbar{display:none}
+.car-slide{flex:0 0 100%;scroll-snap-align:center;scroll-snap-stop:always;display:flex;align-items:center;justify-content:center;min-height:240px;max-height:640px}
+.car-slide img{width:100%;max-height:640px;object-fit:contain;pointer-events:none}
+.car-nav{position:absolute;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:50%;border:0;background:rgba(255,255,255,.88);color:#1D1934;font-size:26px;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);z-index:2}
+.car-nav.prev{left:10px}.car-nav.next{right:10px}
+.car-nav:disabled{opacity:0;pointer-events:none}
+.car-count{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.6);color:#fff;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;z-index:2}
+.car-dots{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center;gap:5px;z-index:2;pointer-events:none}
+.car-dots i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.5)}
+.car-dots i.on{background:#fff;transform:scale(1.25)}
+.lb-wrap{position:fixed;inset:0;z-index:98;background:rgba(5,4,12,.95);display:flex;align-items:center;justify-content:center;touch-action:pan-y}
+.lb-img{max-width:100vw;max-height:100dvh;object-fit:contain;user-select:none;-webkit-user-drag:none}
+.lb-img.loading{min-width:60px;min-height:60px}
+.lb-nav{position:absolute;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;border:0;background:rgba(255,255,255,.15);color:#fff;font-size:32px;line-height:1;cursor:pointer}
+.lb-nav:hover{background:rgba(255,255,255,.28)}
+.lb-nav.prev{left:16px}.lb-nav.next{right:16px}
+.lb-nav:disabled{opacity:.25;cursor:default}
+.lb-close{position:absolute;top:14px;right:14px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.15);color:#fff;font-size:20px;cursor:pointer}
+.lb-count{position:absolute;top:22px;left:50%;transform:translateX(-50%);color:#fff;font-weight:700;font-size:15px}
+.ph-strip{margin-top:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.ph-strip.one{grid-template-columns:minmax(0,1fr) 92px}
+.ph-strip.one .ph-tile{aspect-ratio:auto;max-height:340px}
+.ph-tile{position:relative;aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:var(--sunk)}
+.ph-tile img{width:100%;height:100%;object-fit:cover}
+.ph-strip.one .ph-tile img{object-fit:contain;max-height:340px}
+.ph-tile .rm{position:absolute;top:4px;right:4px;background:rgba(0,0,0,.65);color:#fff;border:0;border-radius:999px;width:26px;height:26px;font-size:14px;cursor:pointer}
+.ph-tile .ph-cover{position:absolute;left:4px;bottom:4px;background:var(--mustard);color:#1D1934;border-radius:6px;font-size:11px;font-weight:800;padding:1px 6px}
+.ph-add{aspect-ratio:1/1;border:2px dashed var(--line);border-radius:10px;background:none;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;font-weight:700}
+.ph-add span{font-size:26px;line-height:1}
+.ph-strip.one .ph-add{aspect-ratio:auto}
 .heart{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font-size:96px;opacity:0}
 .heart.pop{animation:pop .8s ease-out}
 @keyframes pop{0%{opacity:0;transform:scale(.4)}20%{opacity:1;transform:scale(1.15)}40%{transform:scale(1)}100%{opacity:0;transform:scale(1)}}
@@ -737,7 +771,7 @@ details.rep-sec .g-table td{white-space:normal}
       </div>
       <div class="c-actions">
         <span id="mediaTools" style="display:contents">
-          <button class="tool" id="pickPhoto"><span class="i">🖼️</span>Foto</button>
+          <button class="tool" id="pickPhoto" title="Até 10 fotos por publicação"><span class="i">🖼️</span>Fotos</button>
           <button class="tool" id="toggleLink" aria-pressed="false"><span class="i">🔗</span>Link</button>
         </span>
         <span class="spacer"></span>
@@ -745,7 +779,7 @@ details.rep-sec .g-table td{white-space:normal}
       </div>
       
       <div class="status" id="status" role="status"></div>
-      <input type="file" id="photoIn" accept="image/*,.heic,.heif" hidden>
+      <input type="file" id="photoIn" accept="image/*,.heic,.heif" multiple hidden>
       <input type="file" id="videoIn" accept="video/*,.mkv,.avi,.mov,.wmv,.m4v,.3gp" hidden>
     </section>
 
@@ -1642,6 +1676,7 @@ function tileEl(p){
     const img = h("img",{alt:"", loading:"lazy"});
     if (m.assetId) img.src = "/_blob/" + m.assetId; else inlineImg(p, img);
     tile.append(img);
+    if ((m.count || 1) > 1) tile.append(h("span",{class:"kind", text:"🖼️ " + m.count}));
   } else if (m && m.kind === "video"){
     if (m.assetId) tile.append(h("video",{src:"/_blob/" + m.assetId + "#t=0.5", muted:true, preload:"metadata", playsinline:true}));
     else tile.append(h("div",{class:"tt", style:"background:#1D1934;color:#fff;align-items:center"}, h("span",{class:"ico", text:"▶"}), h("b",{text:p.text || "Vídeo"})));
@@ -2003,12 +2038,43 @@ $("toggleLink").onclick = () => {
   const open = $("linkWrap").hidden; $("linkWrap").hidden = !open;
   $("toggleLink").setAttribute("aria-pressed", String(open)); if (open) $("postLink").focus();
 };
-$("photoIn").onchange = e => pickFile(e.target.files[0], "image");
+$("photoIn").onchange = e => { addPhotos([...e.target.files]); e.target.value = ""; };
 $("videoIn").onchange = e => pickFile(e.target.files[0], "video");
 const VIDEO_EXT = {mp4:"video/mp4", m4v:"video/mp4", webm:"video/webm", mov:"video/quicktime", mkv:"video/x-matroska", avi:"video/x-msvideo", wmv:"video/x-ms-wmv", "3gp":"video/3gpp", ogv:"video/ogg", ogg:"video/ogg", mpeg:"video/mpeg", mpg:"video/mpeg"};
 function videoType(f){ if (f.type && f.type.startsWith("video/")) return f.type; const ext = (f.name.split(".").pop() || "").toLowerCase(); return VIDEO_EXT[ext] || "video/mp4"; }
+/* ---------- até 10 fotos por publicação (carrossel) ---------- */
+const MAX_PHOTOS = 10;
+S.files = [];
+function addPhotos(list){
+  setStatus("");
+  const imgs = list.filter(f => f && !(f.type || "").startsWith("video/"));
+  if (list.some(f => f && (f.type || "").startsWith("video/"))) setStatus("Vídeos não são aceitos no Purple, para economizar espaço. Cole o link do vídeo (YouTube, SharePoint etc.).", true);
+  const room = MAX_PHOTOS - S.files.length;
+  if (imgs.length > room) setStatus("Cada publicação pode ter até " + MAX_PHOTOS + " fotos. " + (room > 0 ? "Só as " + room + " primeiras foram adicionadas." : "Remova alguma para adicionar outra."), true);
+  imgs.slice(0, Math.max(0, room)).forEach(f => S.files.push({file:f, url:null}));
+  S.file = S.files.length ? S.files[0].file : null; S.fileKind = S.files.length ? "image" : null;
+  renderPhotoPreview();
+}
+function removePhoto(i){
+  S.files.splice(i, 1); setStatus("");
+  S.file = S.files.length ? S.files[0].file : null; S.fileKind = S.files.length ? "image" : null;
+  renderPhotoPreview();
+}
+function renderPhotoPreview(){
+  if (!S.files.length){ $("preview").replaceChildren(); return; }
+  const tiles = S.files.map((x, i) => {
+    const img = h("img",{alt:"Foto " + (i + 1)});
+    if (x.url) img.src = x.url; else fileToDataUrl(x.file).then(d => { x.url = d; img.src = d; }).catch(() => {});
+    img.onerror = () => { setStatus("Uma das fotos está num formato que o navegador não abre (ex.: HEIC). Salve como JPG ou PNG.", true); removePhoto(S.files.indexOf(x)); };
+    return h("div",{class:"ph-tile"}, img, i === 0 && S.files.length > 1 ? h("span",{class:"ph-cover", text:"Capa"}) : null,
+      h("button",{class:"rm", type:"button", onclick:() => removePhoto(S.files.indexOf(x)), "aria-label":"Remover foto " + (i + 1), text:"✕"}));
+  });
+  if (S.files.length < MAX_PHOTOS) tiles.push(h("button",{class:"ph-add", type:"button", onclick:() => $("photoIn").click(), "aria-label":"Adicionar mais fotos"}, h("span",{text:"＋"}), h("small",{text:S.files.length + "/" + MAX_PHOTOS})));
+  $("preview").replaceChildren(h("div",{class:"ph-strip" + (S.files.length === 1 ? " one" : "")}, tiles));
+}
 function pickFile(f, kind){
   if (!f) return;
+  if (kind === "image"){ addPhotos([f]); return; }
   setStatus("");
   if (kind === "video" || (f.type || "").startsWith("video/")){ setStatus("Vídeos não são aceitos no Purple, para economizar espaço. Cole o link do vídeo (YouTube, SharePoint etc.).", true); clearFile(); return; }
   if (kind === "video"){
@@ -2033,7 +2099,7 @@ function pickFile(f, kind){
   }
   $("preview").replaceChildren(h("div",{class:"preview"}, media, h("button",{class:"rm", onclick:clearFile, "aria-label":"Remover arquivo", text:"✕"})));
 }
-function clearFile(){ S.file = null; S.fileKind = null; $("preview").replaceChildren(); $("photoIn").value = ""; $("videoIn").value = ""; }
+function clearFile(){ S.file = null; S.fileKind = null; S.files = []; $("preview").replaceChildren(); $("photoIn").value = ""; $("videoIn").value = ""; }
 async function compress(file, maxSide, targetBytes){
   const img = await loadImg(file);
   let side = maxSide, q = 0.85, out;
@@ -2097,7 +2163,7 @@ $("publish").onclick = async () => {
     const targets = $("pollTargets").getTargets ? $("pollTargets").getTargets() : [];
     if ($("pollTargets").getTargets && !$("tgAll").checked && !targets.length){ setStatus("Escolha pelo menos um setor, ou marque Todos os setores.", true); return; }
     post.title = title; post.pinned = $("comPin").checked; post.requireAck = $("comAck").checked; post.targets = targets;
-  } else if (!text && !S.file && !link){ setStatus("Escreva uma mensagem ou adicione uma foto, vídeo ou link.", true); pt.focus(); return; }
+  } else if (!text && !S.file && !link){ setStatus("Escreva uma mensagem ou adicione fotos ou um link.", true); pt.focus(); return; }
   if (mode === "kudos"){
     const to = $("kudosTo").value;
     if (!to){ setStatus("Escolha quem você quer elogiar.", true); return; }
@@ -2116,7 +2182,20 @@ $("publish").onclick = async () => {
   if (link) post.link = link;
   const btn = $("publish"); btn.disabled = true; setStatus("Publicando…");
   try {
-    if (S.file && S.fileKind === "image"){
+    if (S.files.length > 1){
+      const n = S.files.length;
+      for (let i = 0; i < n; i++){
+        setStatus("Enviando fotos… " + (i + 1) + " de " + n);
+        const f = S.files[i].file;
+        let dataUrl = null;
+        if (f.type === "image/gif" && f.size < 140000) dataUrl = await fileToDataUrl(f);
+        if (!dataUrl) dataUrl = await compress(f, 1400, 160_000);
+        const key = i === 0 ? id : id + "__" + i;
+        await S.db.doc("media/" + key).set({postId:id, dataUrl});
+        S.media.set(key, dataUrl);
+      }
+      post.media = {kind:"image", inline:true, count:n};
+    } else if (S.file && S.fileKind === "image"){
       const isGif = S.file.type === "image/gif";
       let uploaded = false;
       if (S.assets){
@@ -2212,6 +2291,7 @@ async function deletePost(p){
   for (const r of S.votes.get(p.id) || []) await quiet("votes/" + r.id);
   for (const r of S.acks.get(p.id) || []) await quiet("acks/" + r.id);
   if (p.media && p.media.inline) await quiet("media/" + p.id);
+  if (p.media && p.media.count > 1) for (let i = 1; i < p.media.count; i++) await quiet("media/" + p.id + "__" + i);
   if (p.media && p.media.db) for (let i = 0; i < (p.media.chunks || 0); i++) await quiet("vchunks/" + p.id + "/c/" + String(i).padStart(4,"0"));
   if (p.media && p.media.assetId && S.assets){ try { await S.assets.delete(p.media.assetId); } catch(e){} }
 }
@@ -2236,11 +2316,93 @@ $("meChip").onclick = (e) => {
 };
 
 /* ---------- render pieces ---------- */
+function photoSrc(p, i){
+  const key = i ? p.id + "__" + i : p.id;
+  if (!i && p.media && p.media.assetId) return Promise.resolve("/_blob/" + p.media.assetId);
+  if (S.media.has(key)) return Promise.resolve(S.media.get(key));
+  return S.db.doc("media/" + key).get().then(sn => { const d = sn.exists && sn.data(); if (d && d.dataUrl){ S.media.set(key, d.dataUrl); return d.dataUrl; } throw new Error("missing"); });
+}
+const photoCount = p => p.media && p.media.kind === "image" ? Math.max(1, p.media.count || 1) : 0;
+/* clique simples abre em tela cheia; clique duplo continua curtindo */
+function tapOrLike(box, onTap, onDouble, heart){
+  let t = null;
+  box.addEventListener("click", e => {
+    if (e.target.closest("button")) return;
+    clearTimeout(t); t = setTimeout(onTap, 260);
+  });
+  box.addEventListener("dblclick", e => {
+    if (e.target.closest("button")) return;
+    clearTimeout(t);
+    heart.classList.remove("pop"); void heart.offsetWidth; heart.classList.add("pop"); onDouble();
+  });
+}
+function carouselEl(p, onDouble){
+  const n = photoCount(p);
+  const box = h("div",{class:"p-media car", role:"region", "aria-roledescription":"carrossel", "aria-label":n + " fotos"});
+  const heart = h("div",{class:"heart", "aria-hidden":"true", text:"❤️"});
+  const loaded = new Set();
+  const slides = Array.from({length:n}, (_, i) => h("div",{class:"car-slide", "aria-label":"Foto " + (i + 1) + " de " + n}, h("div",{class:"ph", text:"Carregando foto…"})));
+  const load = i => {
+    if (i < 0 || i >= n || loaded.has(i)) return; loaded.add(i);
+    photoSrc(p, i).then(src => slides[i].replaceChildren(h("img",{src, alt:"Foto " + (i + 1) + " de " + n, draggable:"false"})))
+      .catch(() => slides[i].replaceChildren(h("div",{class:"ph", text:"Foto indisponível"})));
+  };
+  const track = h("div",{class:"car-track"}, slides);
+  const count = h("span",{class:"car-count", text:"1/" + n});
+  const dots = h("div",{class:"car-dots", "aria-hidden":"true"}, slides.map(() => h("i")));
+  let cur = 0;
+  const update = () => {
+    cur = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+    count.textContent = (cur + 1) + "/" + n;
+    [...dots.children].forEach((d, i) => d.classList.toggle("on", i === cur));
+    prev.disabled = cur <= 0; next.disabled = cur >= n - 1;
+    load(cur); load(cur + 1);
+  };
+  const go = d => track.scrollTo({left:(cur + d) * track.clientWidth, behavior:"smooth"});
+  const prev = h("button",{class:"car-nav prev", type:"button", "aria-label":"Foto anterior", onclick:() => go(-1), text:"‹"});
+  const next = h("button",{class:"car-nav next", type:"button", "aria-label":"Próxima foto", onclick:() => go(1), text:"›"});
+  let st = null; track.addEventListener("scroll", () => { clearTimeout(st); st = setTimeout(update, 60); }, {passive:true});
+  box.tabIndex = 0;
+  box.addEventListener("keydown", e => { if (e.key === "ArrowRight"){ e.preventDefault(); go(1); } if (e.key === "ArrowLeft"){ e.preventDefault(); go(-1); } });
+  box.append(track, prev, next, count, dots, heart);
+  load(0); load(1); setTimeout(update, 0);
+  tapOrLike(box, () => openLightbox(p, cur), onDouble, heart);
+  return box;
+}
+function openLightbox(p, start){
+  const n = photoCount(p); if (!n) return;
+  document.querySelectorAll(".lb-wrap").forEach(x => x.remove());
+  let i = Math.min(Math.max(0, start || 0), n - 1);
+  const img = h("img",{class:"lb-img", alt:""});
+  const count = h("span",{class:"lb-count"});
+  const show = () => {
+    count.textContent = n > 1 ? (i + 1) + " / " + n : "";
+    img.alt = "Foto " + (i + 1) + " de " + n + " da publicação de " + prof(p.author).name;
+    img.removeAttribute("src"); img.classList.add("loading");
+    const want = i;
+    photoSrc(p, i).then(src => { if (want === i){ img.src = src; img.classList.remove("loading"); } }).catch(() => {});
+    if (i + 1 < n) photoSrc(p, i + 1).catch(() => {});
+    prevB.hidden = n < 2; nextB.hidden = n < 2; prevB.disabled = i === 0; nextB.disabled = i === n - 1;
+  };
+  const step = d => { const k = i + d; if (k < 0 || k >= n) return; i = k; show(); };
+  const prevB = h("button",{class:"lb-nav prev", type:"button", "aria-label":"Foto anterior", onclick:e => { e.stopPropagation(); step(-1); }, text:"‹"});
+  const nextB = h("button",{class:"lb-nav next", type:"button", "aria-label":"Próxima foto", onclick:e => { e.stopPropagation(); step(1); }, text:"›"});
+  const close = () => { wrap.remove(); document.removeEventListener("keydown", onKey, true); };
+  const onKey = e => { if (e.key === "Escape"){ e.stopPropagation(); close(); } else if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); };
+  const closeB = h("button",{class:"lb-close", type:"button", "aria-label":"Fechar", onclick:close, text:"✕"});
+  const wrap = h("div",{class:"lb-wrap", role:"dialog", "aria-modal":"true", "aria-label":"Foto em tela cheia"}, img, prevB, nextB, count, closeB);
+  let x0 = null;
+  wrap.addEventListener("pointerdown", e => { x0 = e.clientX; });
+  wrap.addEventListener("pointerup", e => { if (x0 === null) return; const dx = e.clientX - x0; x0 = null; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); else if (e.target === wrap) close(); });
+  document.addEventListener("keydown", onKey, true);
+  document.body.append(wrap); closeB.focus(); show();
+}
 function mediaEl(p, onDouble){
   const m = p.media; if (!m) return null;
+  if (m.kind === "image" && (m.count || 1) > 1) return carouselEl(p, onDouble);
   const box = h("div",{class:"p-media"});
   const heart = h("div",{class:"heart", "aria-hidden":"true", text:"❤️"});
-  const put = el => box.replaceChildren(el, heart);
+  const put = el => { const z = box.querySelector(".zoom-b"); box.replaceChildren(el, heart); if (z) box.append(z); };
   if (m.kind === "video" && m.assetId) put(h("video",{src:"/_blob/" + m.assetId, controls:true, playsinline:true, preload:"metadata"}));
   else if (m.kind === "video" && m.db){
     const load = () => {
@@ -2275,9 +2437,10 @@ function mediaEl(p, onDouble){
       }).catch(() => put(h("div",{class:"ph",text:"Foto indisponível"})));
     }
   }
-  if (m.kind === "image") box.addEventListener("dblclick", () => {
-    heart.classList.remove("pop"); void heart.offsetWidth; heart.classList.add("pop"); onDouble();
-  });
+  if (m.kind === "image"){
+    tapOrLike(box, () => openLightbox(p, 0), onDouble, heart);
+    box.append(h("button",{class:"zoom-b", type:"button", "aria-label":"Ver foto em tela cheia", title:"Tela cheia", onclick:e => { e.stopPropagation(); openLightbox(p, 0); }, text:"⛶"}));
+  }
   return box;
 }
 function linkEl(url){
@@ -4792,7 +4955,7 @@ function renderRepost(p, c){
   const kids = [h("div",{class:"rp-head"}, avatarEl(o.author, "xs"), h("b",{text:prof(o.author).name}), h("small",{text:"· " + when(pubAt(o)) + (typeOf(o) === "kudos" ? " · 👏 elogio para " + prof(o.to).name : "")}))];
   if (o.title) kids.push(h("div",{class:"rp-title"}, ...fmtNodes(o.title)));
   if (o.text) kids.push(h("div",{class:"rp-text"}, ...rich(o.text, o.mentions)));
-  if (o.media && o.media.kind === "image"){ const img = h("img",{class:"rp-img", alt:"Foto da publicação original", loading:"lazy"}); if (o.media.assetId) img.src = "/_blob/" + o.media.assetId; else inlineImg(o, img); kids.push(img); }
+  if (o.media && o.media.kind === "image"){ const img = h("img",{class:"rp-img", alt:"Foto da publicação original", loading:"lazy"}); if (o.media.assetId) img.src = "/_blob/" + o.media.assetId; else inlineImg(o, img); kids.push(img); if ((o.media.count || 1) > 1) kids.push(h("div",{class:"rp-more", text:"🖼️ " + o.media.count + " fotos"})); }
   else if (o.media) kids.push(h("div",{class:"rp-more", text:"▶ Contém um vídeo"}));
   if (o.link) kids.push(h("div",{class:"rp-more", text:"🔗 " + o.link.replace(/^https?:\/\//, "").slice(0, 60)}));
   kids.push(h("div",{class:"rp-more", text:"Ver publicação original ›"}));
