@@ -1035,11 +1035,30 @@ function showSetup(msg){
     h("h2",{text:"Configuração pendente"}),
     h("p",{text: msg || "Este Purple ainda não foi ligado a um projeto do Supabase. Abra o arquivo index.html, procure o bloco CONFIGURAÇÃO DO PURPLE e cole a Project URL e a chave pública do seu projeto."}));
 }
+const MEDIA_BUCKET = "purple-media";
 function makeDb(sb){
   const store = new Map(), loadedColl = new Map(), subs = new Set();
   let tick = null;
   const notify = () => { if (tick) return; tick = setTimeout(() => { tick = null; subs.forEach(f => { try { f(); } catch(e){ console.error(e); } }); }, 25); };
   const isBlob = p => p.startsWith("media/") || p.startsWith("vchunks/");
+  /* fotos ficam no Storage do Supabase (1 GB separado do banco); as antigas continuam na tabela blobs */
+  const isMedia = p => p.startsWith("media/");
+  const st = () => sb.storage && sb.storage.from(MEDIA_BUCKET);
+  const toBlob = du => { const i = du.indexOf(","), mime = (du.slice(0, i).match(/data:([^;,]+)/) || [])[1] || "image/jpeg", bin = atob(du.slice(i + 1)), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); return new Blob([u], {type:mime}); };
+  const toDataUrl = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+  async function stGet(path){
+    if (!st()) return null;
+    try { const {data, error} = await st().download(path); if (error || !data) return null; return {dataUrl:await toDataUrl(data)}; } catch(e){ return null; }
+  }
+  async function stPut(path, d){
+    if (!st() || !d || typeof d.dataUrl !== "string" || !d.dataUrl.startsWith("data:")) return false;
+    try {
+      const blob = toBlob(d.dataUrl);
+      const {error} = await st().upload(path, blob, {upsert:true, contentType:blob.type, cacheControl:"31536000"});
+      if (error){ console.warn("Storage:", error.message); return false; }
+      return true;
+    } catch(e){ console.warn("Storage:", e); return false; }
+  }
   const tbl = p => isBlob(p) ? "blobs" : "docs";
   const split = p => { const i = p.lastIndexOf("/"); return {coll:p.slice(0,i), id:p.slice(i+1)}; };
   const mapErr = e => { const x = new Error((e && e.message) || "erro"); x.code = (e && (e.code === "42501" || /row-level security|permission/i.test(e.message || ""))) ? "permission-denied" : ((e && e.code) || "unknown"); return x; };
@@ -1068,9 +1087,14 @@ function makeDb(sb){
   function docRef(path){
     return {
       id:split(path).id, path,
-      async get(){ await fetchDoc(path); return snapDoc(path); },
+      async get(){
+        await fetchDoc(path);
+        if (isMedia(path) && !store.has(path)){ const d = await stGet(path); if (d) store.set(path, d); }
+        return snapDoc(path);
+      },
       async set(d){
         const {coll, id} = split(path), data = strip(d);
+        if (isMedia(path) && await stPut(path, data)){ store.set(path, data); notify(); return; }
         const {error} = await sb.from(tbl(path)).upsert({path, coll, doc_id:id, data});
         if (error) throw mapErr(error);
         store.set(path, data); notify();
@@ -1084,6 +1108,7 @@ function makeDb(sb){
         store.set(path, data); notify();
       },
       async delete(){
+        if (isMedia(path) && st()){ try { await st().remove([path]); } catch(e){} }
         const {error} = await sb.from(tbl(path)).delete().eq("path", path);
         if (error) throw mapErr(error);
         store.delete(path); notify();
@@ -4948,8 +4973,11 @@ async function loadDbSize(el){
     const {data, error} = await sb.rpc("purple_db_size");
     if (error || !data) throw error || new Error("x");
     const pct = Math.min(100, Math.round(data.total * 100 / (500 * 1048576)));
-    el.replaceChildren(h("b",{text:"Espaço usado: " + fmtMB(data.total) + " de 500 MB (" + pct + "%)"}), h("div",{class:"bar", style:"margin:6px 0 2px"}, h("span",{style:"width:" + pct + "%"})),
-      h("small",{class:"muted", text:"Fotos e vídeos: " + fmtMB(data.blobs) + " · Demais dados: " + fmtMB(data.docs)}));
+    const stB = +data.storage || 0, pct2 = Math.min(100, Math.round(stB * 100 / 1073741824));
+    el.replaceChildren(h("b",{text:"Banco de dados: " + fmtMB(data.total) + " de 500 MB (" + pct + "%)"}), h("div",{class:"bar", style:"margin:6px 0 2px"}, h("span",{style:"width:" + pct + "%"})),
+      h("small",{class:"muted", text:"Fotos antigas guardadas no banco: " + fmtMB(data.blobs) + " · Demais dados: " + fmtMB(data.docs)}),
+      h("b",{style:"display:block;margin-top:10px", text:"Storage de fotos: " + fmtMB(stB) + " de 1.024 MB (" + pct2 + "%)"}), h("div",{class:"bar", style:"margin:6px 0 2px"}, h("span",{style:"width:" + pct2 + "%"})),
+      h("small",{class:"muted", text:"As fotos novas ficam aqui, sem ocupar o banco de dados."}));
   } catch(e){ el.replaceChildren(h("small",{class:"muted", text:"Não foi possível consultar o espaço usado agora."})); }
 }
 const CLEAN_KINDS = [["post","Publicações comuns (textos, fotos, links e vídeos antigos)", true],["comunicado","Comunicados", false],["poll","Enquetes", false],["kudos","Elogios", false]];
@@ -4973,6 +5001,8 @@ function cleanupForm(){
       const res = await sb.rpc("purple_cleanup", {before_ms, kinds, with_stories:!!v.stories, dry_run:false});
       if (res.error) return "Não foi possível limpar (" + authMsg(res.error).replace(/\.$/, "") + ").";
       const r = res.data || {};
+      const objs = Array.isArray(r.objects) ? r.objects : [];
+      if (objs.length && sb.storage) for (let i = 0; i < objs.length; i += 100){ try { await sb.storage.from(MEDIA_BUCKET).remove(objs.slice(i, i + 100)); } catch(e){} }
       toast("Limpeza concluída: " + plural(r.posts || 0, "publicação apagada", "publicações apagadas") + (r.stories ? " e " + plural(r.stories, "story", "stories") : "") + ".");
       try {
         const [ps, cs, rs, vs, as, ss] = await Promise.all(["posts","comments","reactions","votes","acks","stories"].map(c => S.db.collection(c).get()));
@@ -4987,12 +5017,46 @@ function cleanupForm(){
 function cleanupSection(){
   const size = h("div",{style:"margin:4px 0 12px"}, h("small",{class:"muted", text:"Consultando o espaço usado…"}));
   loadDbSize(size);
-  return h("section",{class:"g-card"}, h("h2",{text:"🗑️ Limpar base de publicações"}),
+  return h("section",{class:"g-card"}, h("h2",{text:"🗄️ Espaço e limpeza da base"}),
     h("p",{class:"muted", style:"margin:0 0 6px;font-size:13.5px", text:"Libera espaço no banco de dados apagando publicações antigas. Só você e a Gerente veem esta opção. CRAcoins, tarefas, resgates e cadastros não são afetados."}),
     size,
     h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},
       h("button",{class:"btn ghost sm", onclick:downloadBackup, text:"1. Baixar backup"}),
-      h("button",{class:"btn sm", style:"background:var(--danger);color:#fff", onclick:cleanupForm, text:"2. Limpar base de publicações"})));
+      h("button",{class:"btn sm", style:"background:var(--danger);color:#fff", onclick:cleanupForm, text:"2. Limpar base de publicações"})),
+    h("h3",{text:"📦 Mover fotos antigas para o Storage", style:"margin:16px 0 4px"}),
+    h("p",{class:"muted", style:"margin:0 0 8px;font-size:13.5px", text:"As fotos publicadas antes desta atualização ainda ocupam o banco de dados. Mova-as para o Storage para liberar espaço. Nenhuma foto é apagada: elas continuam aparecendo normalmente."}),
+    h("button",{class:"btn ghost sm", onclick:e => migratePhotos(e.currentTarget, size), text:"Mover fotos antigas"}));
+}
+async function migratePhotos(btn, sizeEl){
+  if (!sb.storage){ toast("O Storage não está disponível agora."); return; }
+  if (!(await askConfirm("Mover as fotos antigas do banco de dados para o Storage? Pode levar alguns minutos; deixe esta tela aberta até terminar.", "Mover fotos"))) return;
+  const label = btn.textContent; btn.disabled = true;
+  let moved = 0, failed = 0;
+  try {
+    for (;;){
+      const {data, error} = await sb.from("blobs").select("path,data").eq("coll", "media").range(failed, failed + 9);
+      if (error) throw error;
+      if (!data || !data.length) break;
+      for (const row of data){
+        const d = row.data || {};
+        let ok = false;
+        if (typeof d.dataUrl === "string" && d.dataUrl.startsWith("data:")){
+          const i = d.dataUrl.indexOf(","), mime = (d.dataUrl.slice(0, i).match(/data:([^;,]+)/) || [])[1] || "image/jpeg", bin = atob(d.dataUrl.slice(i + 1)), u = new Uint8Array(bin.length);
+          for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+          const up = await sb.storage.from(MEDIA_BUCKET).upload(row.path, new Blob([u], {type:mime}), {upsert:true, contentType:mime, cacheControl:"31536000"});
+          if (!up.error){ const del = await sb.from("blobs").delete().eq("path", row.path); ok = !del.error; }
+          else if (/bucket not found|not found/i.test(up.error.message || "")) throw new Error("bucket");
+        }
+        if (ok) moved++; else failed++;
+        btn.textContent = "Movendo… " + moved + (failed ? " (" + failed + " com erro)" : "");
+      }
+    }
+    toast(moved ? plural(moved, "foto movida", "fotos movidas") + " para o Storage." + (failed ? " " + plural(failed, "foto não pôde", "fotos não puderam") + " ser movida(s)." : "") : (failed ? "Não foi possível mover as fotos." : "Não há fotos antigas no banco de dados."));
+  } catch(e){
+    toast(e && e.message === "bucket" ? "O Storage ainda não foi criado. Rode o SQL novo no Supabase e tente de novo." : "Não foi possível terminar (" + (e && e.message || "erro") + "). As fotos já movidas continuam no Storage; tente de novo para continuar.");
+  }
+  btn.disabled = false; btn.textContent = label;
+  if (sizeEl) loadDbSize(sizeEl);
 }
 
 
