@@ -1070,15 +1070,80 @@ function makeDb(sb){
     if (error) throw mapErr(error);
     if (data) store.set(path, data.data); else store.delete(path);
   }
-  async function fetchColl(coll){
-    const t = tbl(coll + "/x"); let rows = [], from = 0;
+  /* Economia de tráfego (egress): cada navegador guarda uma cópia local (IndexedDB) dos dados e das fotos
+     e só pede ao servidor o que mudou desde a última vez. */
+  const CACHE_V = 1, OVERLAP_MS = 60000;
+  const idb = (() => {
+    let p = null;
+    const open = () => p || (p = new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error("sem IndexedDB"));
+      const r = indexedDB.open("purple-cache", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("kv");
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction("kv", mode), req = fn(t.objectStore("kv")); t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
+    return {
+      get:k => tx("readonly", s => s.get(k)).catch(() => undefined),
+      set:(k, v) => tx("readwrite", s => s.put(v, k)).catch(() => {}),
+      del:k => tx("readwrite", s => s.delete(k)).catch(() => {}),
+      clear:() => tx("readwrite", s => s.clear()).catch(() => {})
+    };
+  })();
+  let uidP = null;
+  const myUid = () => uidP || (uidP = (sb.auth.getSession ? sb.auth.getSession() : Promise.resolve({})).then(r => (r && r.data && r.data.session && r.data.session.user && r.data.session.user.id) || "anon").catch(() => "anon"));
+  if (sb.auth.onAuthStateChange) sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT"){ saveT.forEach(t => clearTimeout(t)); saveT.clear(); loggedOut = true; since.clear(); idb.clear(); } if (ev === "SIGNED_IN") loggedOut = false; if (ev === "SIGNED_IN" || ev === "SIGNED_OUT") uidP = null; });
+  const since = new Map();            // coleção -> maior updated_at já recebido (horário do servidor)
+  const bump = (coll, ts) => { if (ts && (!since.get(coll) || ts > since.get(coll))) since.set(coll, ts); };
+  const saveT = new Map(); let loggedOut = false;
+  const saveColl = coll => {
+    if (loggedOut) return;
+    clearTimeout(saveT.get(coll));
+    saveT.set(coll, setTimeout(async () => {
+      const rows = {}; for (const [k, v] of store) if (split(k).coll === coll) rows[k] = v;
+      idb.set("c:" + await myUid() + ":" + coll, {v:CACHE_V, since:since.get(coll) || null, rows});
+    }, 1500));
+  };
+  async function pageAll(build){
+    let rows = [], from = 0;
     for (;;){
-      const {data, error} = await sb.from(t).select("path,data").eq("coll", coll).range(from, from + 999);
+      const {data, error} = await build().range(from, from + 999);
       if (error) throw mapErr(error);
-      rows = rows.concat(data); if (data.length < 1000) break; from += 1000;
+      rows = rows.concat(data || []); if (!data || data.length < 1000) break; from += 1000;
     }
-    for (const k of [...store.keys()]) if (split(k).coll === coll) store.delete(k);
-    rows.forEach(r => store.set(r.path, r.data));
+    return rows;
+  }
+  async function fetchColl(coll, opt = {}){
+    const t = tbl(coll + "/x");
+    if (t !== "docs"){
+      const rows = await pageAll(() => sb.from(t).select("path,data").eq("coll", coll));
+      for (const k of [...store.keys()]) if (split(k).coll === coll) store.delete(k);
+      rows.forEach(r => store.set(r.path, r.data)); return;
+    }
+    let checkDeletes = !!opt.checkDeletes;
+    if (!since.has(coll)){
+      const c = await idb.get("c:" + await myUid() + ":" + coll);
+      if (c && c.v === CACHE_V && c.since && c.rows){
+        for (const k of [...store.keys()]) if (split(k).coll === coll) store.delete(k);
+        for (const k in c.rows) store.set(k, c.rows[k]);
+        since.set(coll, c.since); checkDeletes = true;
+      }
+    }
+    const s0 = since.get(coll);
+    if (!s0){
+      const rows = await pageAll(() => sb.from("docs").select("path,data,updated_at").eq("coll", coll));
+      for (const k of [...store.keys()]) if (split(k).coll === coll) store.delete(k);
+      rows.forEach(r => { store.set(r.path, r.data); bump(coll, r.updated_at); });
+      if (!rows.length) since.set(coll, new Date(0).toISOString());
+    } else {
+      const from = new Date(new Date(s0).getTime() - OVERLAP_MS).toISOString();
+      const rows = await pageAll(() => sb.from("docs").select("path,data,updated_at").eq("coll", coll).gt("updated_at", from));
+      rows.forEach(r => { store.set(r.path, r.data); bump(coll, r.updated_at); });
+      if (checkDeletes){
+        const keep = new Set((await pageAll(() => sb.from("docs").select("path").eq("coll", coll))).map(r => r.path));
+        for (const k of [...store.keys()]) if (split(k).coll === coll && !keep.has(k)) store.delete(k);
+      }
+    }
+    saveColl(coll);
   }
   function ensureColl(coll){
     if (!loadedColl.has(coll)){ const pr = fetchColl(coll); loadedColl.set(coll, pr); pr.catch(() => loadedColl.delete(coll)); }
@@ -1088,16 +1153,22 @@ function makeDb(sb){
     return {
       id:split(path).id, path,
       async get(){
+        if (isMedia(path)){
+          const c = await idb.get("m:" + path);
+          if (c && c.d){ store.set(path, c.d); return snapDoc(path); }
+        }
         await fetchDoc(path);
         if (isMedia(path) && !store.has(path)){ const d = await stGet(path); if (d) store.set(path, d); }
+        if (isMedia(path) && store.has(path)) idb.set("m:" + path, {d:store.get(path), at:Date.now()});
         return snapDoc(path);
       },
       async set(d){
         const {coll, id} = split(path), data = strip(d);
+        if (isMedia(path)) idb.set("m:" + path, {d:data, at:Date.now()});
         if (isMedia(path) && await stPut(path, data)){ store.set(path, data); notify(); return; }
         const {error} = await sb.from(tbl(path)).upsert({path, coll, doc_id:id, data});
         if (error) throw mapErr(error);
-        store.set(path, data); notify();
+        store.set(path, data); notify(); if (loadedColl.has(coll)) saveColl(coll);
       },
       async update(patch){
         await fetchDoc(path);
@@ -1108,7 +1179,7 @@ function makeDb(sb){
         store.set(path, data); notify();
       },
       async delete(){
-        if (isMedia(path) && st()){ try { await st().remove([path]); } catch(e){} }
+        if (isMedia(path)){ idb.del("m:" + path); if (st()){ try { await st().remove([path]); } catch(e){} } }
         const {error} = await sb.from(tbl(path)).delete().eq("path", path);
         if (error) throw mapErr(error);
         store.delete(path); notify();
@@ -1139,14 +1210,28 @@ function makeDb(sb){
       }
     };
   }
+  let rtUp = false, rtWasUp = false;
+  const resync = checkDeletes => { for (const c of loadedColl.keys()) fetchColl(c, {checkDeletes}).then(notify).catch(() => {}); };
   sb.channel("purple-docs").on("postgres_changes", {event:"*", schema:"public", table:"docs"}, pl => {
-    if (pl.eventType === "DELETE"){ const pth = pl.old && pl.old.path; if (pth) store.delete(pth); }
-    else if (pl.new && pl.new.path) store.set(pl.new.path, pl.new.data);
+    let pth = null;
+    if (pl.eventType === "DELETE"){ pth = pl.old && pl.old.path; if (pth) store.delete(pth); }
+    else if (pl.new && pl.new.path){ pth = pl.new.path; store.set(pth, pl.new.data); }
     notify();
-  }).subscribe();
-  // segurança extra: recarrega o que está na tela a cada 60 s, caso a conexão em tempo real caia
-  setInterval(() => { for (const c of loadedColl.keys()) fetchColl(c).then(notify).catch(() => {}); }, 60000);
-  return { settings(){}, collection:n => query(n), doc:pth => docRef(pth) };
+    if (pth){ const c = split(pth).coll; if (loadedColl.has(c)) saveColl(c); }
+  }).subscribe(status => {
+    rtUp = status === "SUBSCRIBED";
+    if (rtUp && rtWasUp) resync(true);   // reconectou: busca o que mudou enquanto esteve fora
+    if (rtUp) rtWasUp = true;
+  });
+  // segurança extra, leve: só o que mudou, só com a aba visível
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden){ hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 60000) resync(true);
+  });
+  setInterval(() => { if (!document.hidden) resync(false); }, 300000);
+  return { settings(){}, collection:n => query(n), doc:pth => docRef(pth),
+    clearCache:() => { saveT.forEach(t => clearTimeout(t)); saveT.clear(); loggedOut = true; since.clear(); return idb.clear(); } };
 }
 async function boot(){
   const cfg = window.PURPLE_CONFIG || {};
@@ -1173,7 +1258,7 @@ async function boot(){
 }
 function handleUser(u){
   if (!u){
-    if (S.meId){ location.reload(); return; }
+    if (S.meId){ S.meId = null; Promise.resolve(S.db && S.db.clearCache && S.db.clearCache()).catch(() => {}).finally(() => location.reload()); return; }
     authUser = null; S.meId = null; if (gateMode !== "auth") openGate("auth"); return;
   }
   if (S.meId === u.id) { authUser = u; return; }
@@ -1228,7 +1313,7 @@ function maybeStartAll(){
   coll("shop", null, flat("shop"));
   coll("orders", null, flat("orders"));
   ["challenges","quizzes","quizscores","quizanswers","quizkeys","library","reports","resets","stories","storyviews","nudges"].forEach(n => coll(n, null, flat(n)));
-  refreshPollTotals(); setInterval(refreshPollTotals, 30000);
+  refreshPollTotals(); setInterval(() => { if (!document.hidden) refreshPollTotals(); }, 60000);
 }
 const AUTH_MSG = [
   [/invalid login credentials/i, "E-mail ou senha incorretos."],
