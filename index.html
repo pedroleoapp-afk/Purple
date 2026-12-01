@@ -1093,6 +1093,8 @@ function makeDb(sb){
   const myUid = () => uidP || (uidP = (sb.auth.getSession ? sb.auth.getSession() : Promise.resolve({})).then(r => (r && r.data && r.data.session && r.data.session.user && r.data.session.user.id) || "anon").catch(() => "anon"));
   if (sb.auth.onAuthStateChange) sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT"){ saveT.forEach(t => clearTimeout(t)); saveT.clear(); loggedOut = true; since.clear(); idb.clear(); } if (ev === "SIGNED_IN") loggedOut = false; if (ev === "SIGNED_IN" || ev === "SIGNED_OUT") uidP = null; });
   const since = new Map();            // coleção -> maior updated_at já recebido (horário do servidor)
+  let tombOk = true;
+  const chk = new Map();              // coleção -> quando a lista completa foi conferida pela última vez                  // false se a tabela de exclusões ainda não existir
   const bump = (coll, ts) => { if (ts && (!since.get(coll) || ts > since.get(coll))) since.set(coll, ts); };
   const saveT = new Map(); let loggedOut = false;
   const saveColl = coll => {
@@ -1100,7 +1102,7 @@ function makeDb(sb){
     clearTimeout(saveT.get(coll));
     saveT.set(coll, setTimeout(async () => {
       const rows = {}; for (const [k, v] of store) if (split(k).coll === coll) rows[k] = v;
-      idb.set("c:" + await myUid() + ":" + coll, {v:CACHE_V, since:since.get(coll) || null, rows});
+      idb.set("c:" + await myUid() + ":" + coll, {v:CACHE_V, since:since.get(coll) || null, chk:chk.get(coll) || 0, at:Date.now(), rows});
     }, 1500));
   };
   async function pageAll(build){
@@ -1119,13 +1121,16 @@ function makeDb(sb){
       for (const k of [...store.keys()]) if (split(k).coll === coll) store.delete(k);
       rows.forEach(r => store.set(r.path, r.data)); return;
     }
-    let checkDeletes = !!opt.checkDeletes;
+    let checkDeletes = !!opt.checkDeletes, fullChk = false;
     if (!since.has(coll)){
       const c = await idb.get("c:" + await myUid() + ":" + coll);
-      if (c && c.v === CACHE_V && c.since && c.rows){
+      // cópia sem sincronizar há mais de 30 dias: baixa tudo de novo (o registro de exclusões guarda só 45 dias)
+      if (c && c.v === CACHE_V && c.since && c.rows && Date.now() - (c.at || 0) < 30 * 86400000){
         for (const k of [...store.keys()]) if (split(k).coll === coll) store.delete(k);
         for (const k in c.rows) store.set(k, c.rows[k]);
-        since.set(coll, c.since); checkDeletes = true;
+        since.set(coll, c.since); chk.set(coll, c.chk || 0);
+        // a cada 3 dias confere a lista completa (cobre itens que deixaram de ser visíveis sem serem apagados)
+        if (Date.now() - (c.chk || 0) > 3 * 86400000) fullChk = true;
       }
     }
     const s0 = since.get(coll);
@@ -1138,11 +1143,21 @@ function makeDb(sb){
       const from = new Date(new Date(s0).getTime() - OVERLAP_MS).toISOString();
       const rows = await pageAll(() => sb.from("docs").select("path,data,updated_at").eq("coll", coll).gt("updated_at", from));
       rows.forEach(r => { store.set(r.path, r.data); bump(coll, r.updated_at); });
-      if (checkDeletes){
+      // o que foi apagado no servidor desde a última vez (registro leve de exclusões)
+      let tomb = null;
+      if (tombOk){
+        const {data, error} = await sb.from("tombstones").select("path").eq("coll", coll).gt("deleted_at", from).range(0, 4999);
+        if (error) tombOk = false; else tomb = data || [];
+      }
+      if (tomb) tomb.forEach(r => { if (!rows.some(x => x.path === r.path)) store.delete(r.path); });
+      if (fullChk || (!tomb && checkDeletes)){
+        // banco ainda sem o registro de exclusões (SQL novo não rodado): confere a lista completa, só ao abrir
         const keep = new Set((await pageAll(() => sb.from("docs").select("path").eq("coll", coll))).map(r => r.path));
         for (const k of [...store.keys()]) if (split(k).coll === coll && !keep.has(k)) store.delete(k);
+        chk.set(coll, Date.now());
       }
     }
+    if (!s0) chk.set(coll, Date.now());
     saveColl(coll);
   }
   function ensureColl(coll){
@@ -1227,7 +1242,7 @@ function makeDb(sb){
   let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden){ hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > 60000) resync(true);
+    if (hiddenAt && Date.now() - hiddenAt > 120000) resync(false);
   });
   setInterval(() => { if (!document.hidden) resync(false); }, 300000);
   return { settings(){}, collection:n => query(n), doc:pth => docRef(pth),
@@ -1292,7 +1307,7 @@ function maybeStartAll(){
   coll("members", null, s => { const m = new Map(); for (const d of s.docs){ const v = d.data(); if (v && v.userId) m.set(v.userId, v); } S.members = m; });
   coll("approvals", null, s => { const m = new Map(); for (const d of s.docs){ const v = d.data(); if (v && v.userId) m.set(v.userId, v); } S.approvals = m; });
   coll("invites", null, s => { const m = new Map(); for (const d of s.docs){ const v = d.data(); if (v && v.email) m.set(norm(v.email), {...v, id:d.id}); } S.invites = m; });
-  coll("avatars", null, s => { const m = new Map(); for (const d of s.docs){ const v = d.data(); if (v && v.userId && v.dataUrl) m.set(v.userId, v.dataUrl); } S.avatars = m; });
+  coll("avatars", null, s => { const m = new Map(); for (const d of s.docs){ const v = d.data(); if (v && v.userId && v.dataUrl) m.set(v.userId, v.dataUrl); } S.avatars = m; setTimeout(optimizeMyAvatar, 4000); });
   coll("posts", r => r.orderBy("createdAt","desc").limit(300), s => { S.posts = s.docs.map(d => ({id:d.id, ...d.data()})); }, "posts");
   coll("comments", r => r.orderBy("createdAt","asc").limit(1000), s => {
     const m = new Map(); for (const d of s.docs){ const c = {id:d.id, ...d.data()}; if (!m.has(c.postId)) m.set(c.postId, []); m.get(c.postId).push(c); }
@@ -1313,7 +1328,7 @@ function maybeStartAll(){
   coll("shop", null, flat("shop"));
   coll("orders", null, flat("orders"));
   ["challenges","quizzes","quizscores","quizanswers","quizkeys","library","reports","resets","stories","storyviews","nudges"].forEach(n => coll(n, null, flat(n)));
-  refreshPollTotals(); setInterval(() => { if (!document.hidden) refreshPollTotals(); }, 60000);
+  refreshPollTotals(); setInterval(() => { if (!document.hidden && hasOpenPoll()) refreshPollTotals(); }, 120000);
 }
 const AUTH_MSG = [
   [/invalid login credentials/i, "E-mail ou senha incorretos."],
@@ -1377,13 +1392,32 @@ function loadImg(file){
     fr.readAsDataURL(file);
   });
 }
+const AV_SIDE = 256, AV_MAX = 40000;
+/* fotos de perfil antigas (até 90 KB) são reduzidas automaticamente quando a própria pessoa entra */
+let avOptDone = false;
+function optimizeMyAvatar(){
+  if (avOptDone || !S.meId || !S.canWrite) return;
+  const cur = S.avatars.get(S.meId);
+  if (!cur || cur.length <= AV_MAX * 1.2) return;
+  avOptDone = true;
+  const img = new Image();
+  img.onload = async () => {
+    try {
+      const c = document.createElement("canvas"); c.width = c.height = AV_SIDE;
+      const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, AV_SIDE, AV_SIDE); x.drawImage(img, 0, 0, AV_SIDE, AV_SIDE);
+      let out = null; for (let q = 0.85; q >= 0.4; q -= 0.1){ const o = encImg(c, q); if (o.length < AV_MAX){ out = o; break; } }
+      if (out && out.length < cur.length){ await S.db.collection("avatars").doc(S.meId).set({userId:S.meId, dataUrl:out, at:Date.now()}); S.avatars.set(S.meId, out); }
+    } catch(e){}
+  };
+  img.src = cur;
+}
 async function cropAvatar(file){
   const img = await loadImg(file);
   const side = Math.min(img.naturalWidth, img.naturalHeight);
-  const c = document.createElement("canvas"); c.width = c.height = 320;
-  const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0,0,320,320);
-  ctx.drawImage(img, (img.naturalWidth-side)/2, (img.naturalHeight-side)/2, side, side, 0, 0, 320, 320);
-  for (let q = 0.85; q >= 0.4; q -= 0.1){ const out = c.toDataURL("image/jpeg", q); if (out.length < 90000) return out; }
+  const c = document.createElement("canvas"); c.width = c.height = AV_SIDE;
+  const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0,0,AV_SIDE,AV_SIDE);
+  ctx.drawImage(img, (img.naturalWidth-side)/2, (img.naturalHeight-side)/2, side, side, 0, 0, AV_SIDE, AV_SIDE);
+  for (let q = 0.85; q >= 0.4; q -= 0.1){ const out = encImg(c, q); if (out.length < AV_MAX) return out; }
   throw new Error("too_big");
 }
 
@@ -2217,6 +2251,16 @@ function pickFile(f, kind){
   $("preview").replaceChildren(h("div",{class:"preview"}, media, h("button",{class:"rm", onclick:clearFile, "aria-label":"Remover arquivo", text:"✕"})));
 }
 function clearFile(){ S.file = null; S.fileKind = null; S.files = []; $("preview").replaceChildren(); $("photoIn").value = ""; $("videoIn").value = ""; }
+/* WebP fica ~30% menor que JPEG com a mesma qualidade; usa JPEG se o navegador não gerar WebP */
+let webpOk = null;
+function encImg(c, q){
+  if (webpOk !== false){
+    const w = c.toDataURL("image/webp", q);
+    if (w.startsWith("data:image/webp")){ webpOk = true; return w; }
+    webpOk = false;
+  }
+  return c.toDataURL("image/jpeg", q);
+}
 async function compress(file, maxSide, targetBytes){
   const img = await loadImg(file);
   let side = maxSide, q = 0.85, out;
@@ -2225,7 +2269,7 @@ async function compress(file, maxSide, targetBytes){
     const c = document.createElement("canvas");
     c.width = Math.round(img.naturalWidth*scale); c.height = Math.round(img.naturalHeight*scale);
     const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(img,0,0,c.width,c.height);
-    out = c.toDataURL("image/jpeg", q);
+    out = encImg(c, q);
     if (out.length <= targetBytes) return out;
     if (q > 0.55) q -= 0.1; else side = Math.round(side*0.8);
   }
@@ -2305,8 +2349,8 @@ $("publish").onclick = async () => {
         setStatus("Enviando fotos… " + (i + 1) + " de " + n);
         const f = S.files[i].file;
         let dataUrl = null;
-        if (f.type === "image/gif" && f.size < 140000) dataUrl = await fileToDataUrl(f);
-        if (!dataUrl) dataUrl = await compress(f, 1400, 160_000);
+        if (f.type === "image/gif" && f.size < 110000) dataUrl = await fileToDataUrl(f);
+        if (!dataUrl) dataUrl = await compress(f, 1280, 110_000);
         const key = i === 0 ? id : id + "__" + i;
         await S.db.doc("media/" + key).set({postId:id, dataUrl});
         S.media.set(key, dataUrl);
@@ -2325,7 +2369,7 @@ $("publish").onclick = async () => {
       if (!uploaded){
         let dataUrl = null;
         if (isGif && S.file.size < 140000) dataUrl = await fileToDataUrl(S.file);
-        if (!dataUrl) dataUrl = await compress(S.file, 1400, 190_000);
+        if (!dataUrl) dataUrl = await compress(S.file, 1280, 110_000);
         await S.db.doc("media/" + id).set({postId:id, dataUrl});
         post.media = {kind:"image", inline:true};
       }
@@ -3053,7 +3097,7 @@ function openForm({title, intro, fields, submit, onSubmit}){
       const fi = h("input",{type:"file", accept:"image/*", hidden:true});
       fi.onchange = async () => {
         const file = fi.files[0]; if (!file) return;
-        try { data = await compress(file, 700, 110000); paint(); err.textContent = ""; }
+        try { data = await compress(file, 480, 45000); paint(); err.textContent = ""; }
         catch(e){ err.textContent = "Não foi possível usar essa imagem. Tente outra (JPG ou PNG)."; }
       };
       inputs[f.key] = {get value(){ return data; }};
@@ -4368,11 +4412,11 @@ function openCropper(src){
       };
       const ok = h("button",{class:"btn", text:"Usar esta foto"});
       ok.onclick = () => {
-        const O = 320, k = O / V, c = document.createElement("canvas"); c.width = c.height = O;
+        const O = AV_SIDE, k = O / V, c = document.createElement("canvas"); c.width = c.height = O;
         const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, O, O);
         x.drawImage(img, ox * k, oy * k, iw * base * z * k, ih * base * z * k);
-        for (let q = 0.88; q >= 0.4; q -= 0.08){ const out = c.toDataURL("image/jpeg", q); if (out.length < 90000){ close(out); return; } }
-        close(c.toDataURL("image/jpeg", 0.35));
+        for (let q = 0.88; q >= 0.4; q -= 0.08){ const out = encImg(c, q); if (out.length < AV_MAX){ close(out); return; } }
+        close(encImg(c, 0.35));
       };
       cv.tabIndex = 0;
       const wrap = h("div",{class:"crop-wrap"},
@@ -4677,6 +4721,7 @@ function fmtBar(getTarget){
 
 /* ---------- enquetes: total de votos, encerrar e resultado ---------- */
 let pollTotalsBusy = false;
+const hasOpenPoll = () => (S.posts || []).some(p => p.poll && !(p.poll.closesAt && Date.now() > p.poll.closesAt));
 async function refreshPollTotals(){
   if (pollTotalsBusy || !sb || !S.meId) return; pollTotalsBusy = true;
   try { const {data, error} = await sb.rpc("purple_poll_totals"); if (!error && data && typeof data === "object"){ const k = JSON.stringify(data); if (k !== S._ptKey){ S._ptKey = k; S.pollTotals = data; renderAll(); } } }
@@ -4807,7 +4852,7 @@ function openStoryComposer(){
       const id = gid(), now = Date.now(), doc = {author:S.meId, createdAt:now, expiresAt:now + STORY_MS, kind, text};
       if (kind === "text") doc.bg = bg;
       else if (kind === "image"){
-        const dataUrl = await compress(file, 1280, 185000);
+        const dataUrl = await compress(file, 1080, 100000);
         await S.db.doc("media/st_" + id).set({postId:"st_" + id, dataUrl}); S.media.set("st_" + id, dataUrl);
         doc.media = {kind:"image", inline:true};
       } else {
