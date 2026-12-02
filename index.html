@@ -1114,6 +1114,28 @@ function makeDb(sb){
     }
     return rows;
   }
+  /* junta os pedidos de várias coleções feitos ao mesmo tempo em uma chamada só (purple_sync) */
+  let syncOk = true, bt = null;
+  const bq = new Map();
+  function batchDelta(coll, from){
+    return new Promise(res => {
+      const j = bq.get(coll);
+      if (j){ j.waiters.push(res); if (from < j.from) j.from = from; }
+      else bq.set(coll, {from, waiters:[res]});
+      if (!bt) bt = setTimeout(runBatch, 30);
+    });
+  }
+  async function runBatch(){
+    bt = null;
+    const jobs = new Map(bq); bq.clear();
+    const req = {}; jobs.forEach((j, c) => { req[c] = j.from; });
+    let out = null;
+    try { const {data, error} = await sb.rpc("purple_sync", {req}); if (error) syncOk = false; else out = data || {}; } catch(e){ syncOk = false; }
+    jobs.forEach((j, c) => {
+      const r = out ? {rows:(out.rows || []).filter(x => x.coll === c), tomb:(out.tomb || []).filter(x => x.coll === c)} : null;
+      j.waiters.forEach(w => w(r));
+    });
+  }
   async function fetchColl(coll, opt = {}){
     const t = tbl(coll + "/x");
     if (t !== "docs"){
@@ -1141,14 +1163,19 @@ function makeDb(sb){
       if (!rows.length) since.set(coll, new Date(0).toISOString());
     } else {
       const from = new Date(new Date(s0).getTime() - OVERLAP_MS).toISOString();
-      const rows = await pageAll(() => sb.from("docs").select("path,data,updated_at").eq("coll", coll).gt("updated_at", from));
-      rows.forEach(r => { store.set(r.path, r.data); bump(coll, r.updated_at); });
-      // o que foi apagado no servidor desde a última vez (registro leve de exclusões)
-      let tomb = null;
-      if (tombOk){
-        const {data, error} = await sb.from("tombstones").select("path").eq("coll", coll).gt("deleted_at", from).range(0, 4999);
-        if (error) tombOk = false; else tomb = data || [];
+      // um único pedido ao servidor traz as mudanças e as exclusões de todas as coleções de uma vez
+      let rows, tomb = null;
+      const b = syncOk ? await batchDelta(coll, from) : null;
+      if (b){ rows = b.rows; tomb = b.tomb; }
+      else {
+        rows = await pageAll(() => sb.from("docs").select("path,data,updated_at").eq("coll", coll).gt("updated_at", from));
+        // o que foi apagado no servidor desde a última vez (registro leve de exclusões)
+        if (tombOk){
+          const {data, error} = await sb.from("tombstones").select("path").eq("coll", coll).gt("deleted_at", from).range(0, 4999);
+          if (error) tombOk = false; else tomb = data || [];
+        }
       }
+      rows.forEach(r => { store.set(r.path, r.data); bump(coll, r.updated_at); });
       if (tomb) tomb.forEach(r => { if (!rows.some(x => x.path === r.path)) store.delete(r.path); });
       if (fullChk || (!tomb && checkDeletes)){
         // banco ainda sem o registro de exclusões (SQL novo não rodado): confere a lista completa, só ao abrir
@@ -4290,6 +4317,34 @@ function installApp(){
         : h("ol",{}, h("li",{text:"Abra o Purple no Chrome ou no Edge."}), h("li",{text:"Toque no menu ⋮ (ou no ícone de instalar na barra de endereço)."}), h("li",{text:"Escolha \"Instalar app\" ou \"Adicionar à tela inicial\"."})),
     h("p",{class:"muted", text:"Depois disso, o Purple abre como um aplicativo, com ícone próprio."})], "Instalar o app");
 }
+/* Atualização automática: quando uma versão nova do Purple é publicada no GitHub, as abas abertas
+   recarregam sozinhas (só com a aba visível e sem janela/formulário aberto; rascunhos ficam salvos). */
+(function autoUpdate(){
+  if (!/^https?:$/.test(location.protocol)) return;
+  let base = null, pending = false;
+  const sig = async () => {
+    const r = await fetch(location.pathname + "?u=" + Date.now(), {method:"HEAD", cache:"no-store"});
+    return r.ok ? (r.headers.get("etag") || r.headers.get("last-modified")) : null;
+  };
+  const busy = () => !!document.querySelector("#modal:not([hidden]), .lb-wrap, .sv-bars") || (document.activeElement && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName) && document.activeElement.value);
+  const reloadWhenFree = () => {
+    if (document.hidden || busy()){ setTimeout(reloadWhenFree, 15000); return; }
+    try { if (typeof saveDraftNow === "function") saveDraftNow(); } catch(e){}
+    toast("Nova versão do Purple. Atualizando…");
+    setTimeout(() => location.reload(), 2500);
+  };
+  const check = async () => {
+    if (pending || document.hidden) return;
+    try {
+      const s = await sig(); if (!s) return;
+      if (base === null){ base = s; return; }
+      if (s !== base){ pending = true; reloadWhenFree(); }
+    } catch(e){}
+  };
+  check();
+  setInterval(check, 10 * 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+})();
 if ("serviceWorker" in navigator && location.protocol === "https:"){ navigator.serviceWorker.register("sw.js").catch(() => {}); }
 
 /* ---------- abas novas da gestão: denúncias ---------- */
