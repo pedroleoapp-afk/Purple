@@ -1093,7 +1093,7 @@ function makeDb(sb){
   })();
   let uidP = null;
   const myUid = () => uidP || (uidP = (sb.auth.getSession ? sb.auth.getSession() : Promise.resolve({})).then(r => (r && r.data && r.data.session && r.data.session.user && r.data.session.user.id) || "anon").catch(() => "anon"));
-  if (sb.auth.onAuthStateChange) sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT"){ saveT.forEach(t => clearTimeout(t)); saveT.clear(); loggedOut = true; since.clear(); idb.clear(); } if (ev === "SIGNED_IN") loggedOut = false; if (ev === "SIGNED_IN" || ev === "SIGNED_OUT") uidP = null; });
+  if (sb.auth.onAuthStateChange) sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT" && !window.__keepCache){ saveT.forEach(t => clearTimeout(t)); saveT.clear(); loggedOut = true; since.clear(); idb.clear(); } if (ev === "SIGNED_IN") loggedOut = false; if (ev === "SIGNED_IN" || ev === "SIGNED_OUT") uidP = null; });
   const since = new Map();            // coleção -> maior updated_at já recebido (horário do servidor)
   let tombOk = true;
   const chk = new Map();              // coleção -> quando a lista completa foi conferida pela última vez                  // false se a tabela de exclusões ainda não existir
@@ -1302,7 +1302,7 @@ async function boot(){
 }
 function handleUser(u){
   if (!u){
-    if (S.meId){ S.meId = null; Promise.resolve(S.db && S.db.clearCache && S.db.clearCache()).catch(() => {}).finally(() => location.reload()); return; }
+    if (S.meId){ S.meId = null; if (window.__keepCache) return; Promise.resolve(S.db && S.db.clearCache && S.db.clearCache()).catch(() => {}).finally(() => location.reload()); return; }
     authUser = null; S.meId = null; if (gateMode !== "auth") openGate("auth"); return;
   }
   if (S.meId === u.id) { authUser = u; return; }
@@ -4332,8 +4332,13 @@ function installApp(){
   const reloadWhenFree = () => {
     if (document.hidden || busy()){ setTimeout(reloadWhenFree, 15000); return; }
     try { if (typeof saveDraftNow === "function") saveDraftNow(); } catch(e){}
-    toast("Nova versão do Purple. Atualizando…");
-    setTimeout(() => location.reload(), 2500);
+    // a cada versão nova, todos entram de novo com e-mail e senha (a cópia local é mantida para economizar tráfego)
+    toast("Nova versão do Purple. Entre novamente com seu e-mail e senha.");
+    window.__keepCache = true;
+    setTimeout(async () => {
+      try { if (sb && S.meId) await sb.auth.signOut({scope:"local"}); } catch(e){}
+      location.reload();
+    }, 2500);
   };
   const check = async () => {
     if (pending || document.hidden) return;
