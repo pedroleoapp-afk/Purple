@@ -300,6 +300,15 @@ select.field{appearance:auto}
 .cmt .meta{display:flex;gap:12px;font-size:12.5px;color:var(--muted);padding:2px 12px 0}
 .cmt .meta button{background:none;border:0;padding:0;color:var(--muted);font-weight:700;font-size:12.5px}
 .cmt .meta button:hover{color:var(--danger)}
+.cmt .meta .reply-btn:hover{color:var(--ink)}
+.cmt.reply{margin-left:40px}
+.cmt.reply .avatar{width:28px;height:28px;font-size:12px}
+.cmt .re-to{font-size:12.5px;color:var(--muted);margin:1px 0 2px}
+.more-replies{margin-left:40px;align-self:flex-start}
+.reply-to{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);padding:0 4px 4px}
+.reply-to b{color:var(--ink)}
+.reply-to button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 6px;border-radius:6px}
+.reply-to button:hover{background:var(--sunk);color:var(--ink)}
 .more{align-self:flex-start;font-size:15px;color:var(--muted);background:none;border:0;padding:0;font-weight:600}
 .more:hover{text-decoration:underline}
 .cform{display:flex;gap:8px;align-items:center}
@@ -926,7 +935,7 @@ const $ = id => document.getElementById(id);
 const S = {
   db:null, user:null, assets:null, meId:null, isAdmin:false, isOwner:false, canWrite:true, loggedIn:false,
   posts:[], comments:new Map(), reactions:new Map(), votes:new Map(), acks:new Map(), media:new Map(), avatars:new Map(),
-  members:new Map(), approvals:new Map(), invites:new Map(), profiles:{}, pending:new Set(), cards:new Map(), expanded:new Set(),
+  members:new Map(), approvals:new Map(), invites:new Map(), profiles:{}, pending:new Set(), cards:new Map(), expanded:new Set(), openReplies:new Set(),
   ready:{config:false, members:false, approvals:false, posts:false, acks:false, presence:false},
   domains:[], file:null, fileKind:null, filter:"all", author:null, q:"", mode:"post", lockId:null,
   view:"feed", profileId:null, pfSort:"desc", pfLayout:"grid", setor:null, detailId:null, detailCard:null, pcards:new Map()
@@ -2458,16 +2467,21 @@ async function vote(p, optId){
   } catch(e){ if (p.poll.closesAt && Date.now() > p.poll.closesAt) toast("Esta enquete já foi encerrada."); else if (isDenied(e)) readOnly(); }
 }
 async function togglePin(p){ try { await S.db.doc("posts/" + p.id).update({pinned:!p.pinned}); } catch(e){ toast("Não foi possível alterar a fixação."); } }
-async function addComment(postId, ta, btn){
+async function addComment(postId, ta, btn, reply){
   const text = ta.value.trim(); if (!text) return;
   btn.disabled = true;
-  try { await S.db.doc("comments/" + uid()).set({postId, author:S.meId, text, createdAt:Date.now(), mentions:computeMentions(text), teams:computeTeams(text)}); ta.value = ""; autoGrow(ta); S.expanded.add(postId); }
+  const r = reply && reply();
+  const doc = {postId, author:S.meId, text, createdAt:Date.now(), mentions:computeMentions(text), teams:computeTeams(text)};
+  if (r){ doc.replyTo = r.parent; doc.replyToUser = r.user; }
+  try { await S.db.doc("comments/" + uid()).set(doc); ta.value = ""; autoGrow(ta); S.expanded.add(postId); if (r) S.openReplies.add(r.parent); if (ta._clearReply) ta._clearReply(); }
   catch(e){ if (isDenied(e)) readOnly(); else toast("Não foi possível enviar o comentário."); }
   finally { btn.disabled = !ta.value.trim(); }
 }
 async function deleteComment(c){
-  if (!(await askConfirm("Excluir este comentário?", "Excluir"))) return;
-  try { await S.db.doc("comments/" + c.id).delete(); } catch(e){ toast("Não foi possível excluir o comentário."); }
+  const reps = (S.comments.get(c.postId) || []).filter(x => x.replyTo === c.id);
+  if (!(await askConfirm(reps.length ? "Excluir este comentário? As respostas dele também serão apagadas." : "Excluir este comentário?", "Excluir"))) return;
+  try { await S.db.doc("comments/" + c.id).delete(); } catch(e){ toast("Não foi possível excluir o comentário."); return; }
+  for (const r of reps) if (r.author === S.meId || canModerate()){ try { await S.db.doc("comments/" + r.id).delete(); } catch(e){} }
 }
 async function deletePost(p){
   if (!(await askConfirm("Excluir esta publicação? As reações, votos e comentários dela também serão apagados.", "Excluir publicação"))) return;
@@ -2838,13 +2852,27 @@ function buildCard(p){
   const send = h("button",{class:"send", text:"Publicar", disabled:true});
   ta.addEventListener("input", () => { send.disabled = !ta.value.trim(); });
   attachMention(ta);
-  send.onclick = () => addComment(p.id, ta, send);
-  ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); addComment(p.id, ta, send); } });
+  let replyT = null;
+  const replyBar = h("div",{class:"reply-to", hidden:true});
+  const clearReply = () => { replyT = null; replyBar.hidden = true; replyBar.replaceChildren(); ta.placeholder = "Escreva um comentário…"; };
+  ta._clearReply = clearReply;
+  const setReply = cm => {
+    replyT = {parent:cm.replyTo || cm.id, user:cm.author};
+    const nm = prof(cm.author).name;
+    replyBar.replaceChildren(h("span",{}, "Respondendo a ", h("b",{text:nm})), h("button",{type:"button", "aria-label":"Cancelar resposta", onclick:() => { clearReply(); ta.focus(); }, text:"✕"}));
+    replyBar.hidden = false; ta.placeholder = "Responder a " + firstName(cm.author) + "…";
+    ta.focus();
+  };
+  send.onclick = () => addComment(p.id, ta, send, () => replyT);
+  ta.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); addComment(p.id, ta, send, () => replyT); }
+    else if (e.key === "Escape" && replyT){ e.stopPropagation(); clearReply(); }
+  });
   const meSlot = h("span");
-  const form = h("div",{class:"cform"}, meSlot, h("div",{class:"cwrap"}, h("div",{class:"box"}, ta, send), fmtBar(() => ta)));
+  const form = h("div",{class:"cform"}, meSlot, h("div",{class:"cwrap"}, replyBar, h("div",{class:"box"}, ta, send), fmtBar(() => ta)));
   comments.append(list, form);
   card.append(band, head, title, text, repost, poll, ...(media ? [media] : []), ...(link ? [link] : []), ackBox, stats, actions, comments);
-  return {card, band, head, title, text, repost, repostBtn, poll, ackBox, stats, reactBtn, list, form, meSlot, key: cardKey(p)};
+  return {card, band, head, title, text, repost, repostBtn, poll, ackBox, stats, reactBtn, list, form, meSlot, setReply, key: cardKey(p)};
 }
 const cardKey = p => JSON.stringify(p.media || null) + (p.link || "") + typeOf(p);
 
@@ -2918,20 +2946,37 @@ function renderCard(p, c){
   c.reactBtn.replaceChildren(h("span",{class:"i","aria-hidden":"true",text:R ? R.e : "👍"}), R ? R.label : "Curtir");
 
   const open = S.expanded.has(p.id);
-  const shown = open ? cs : cs.slice(-2);
+  // respostas ficam agrupadas abaixo do comentário principal (um nível, como no Facebook)
+  const ids = new Set(cs.map(x => x.id));
+  const tops = cs.filter(x => !x.replyTo || !ids.has(x.replyTo));
+  const repliesOf = new Map();
+  cs.forEach(x => { if (x.replyTo && ids.has(x.replyTo)){ if (!repliesOf.has(x.replyTo)) repliesOf.set(x.replyTo, []); repliesOf.get(x.replyTo).push(x); } });
+  repliesOf.forEach(l => l.sort((a, b) => a.createdAt - b.createdAt));
+  const shown = open ? tops : tops.slice(-2);
   const nodes = [];
-  if (cs.length > 2 && !open) nodes.push(h("button",{class:"more", onclick:() => { S.expanded.add(p.id); renderAll(); }, text:"Ver todos os " + cs.length + " comentários"}));
-  for (const cm of shown){
+  if (tops.length > 2 && !open) nodes.push(h("button",{class:"more", onclick:() => { S.expanded.add(p.id); renderAll(); }, text:"Ver todos os " + cs.length + " comentários"}));
+  const cmtEl = (cm, isReply) => {
     const w = prof(cm.author);
     const canDelC = S.meId && (cm.author === S.meId || canModerate());
-    nodes.push(h("div",{class:"cmt"},
+    const orphanTo = cm.replyToUser && !isReply ? prof(cm.replyToUser).name : "";
+    return h("div",{class:"cmt" + (isReply ? " reply" : "")},
       h("button",{class:"av-btn", "aria-label":"Perfil de " + w.name, onclick:() => openProfile(cm.author)}, avatarEl(cm.author,"sm")),
       h("div",{style:"min-width:0"},
-        h("div",{class:"bubble"}, h("div",{class:"who",text:w.name}), h("div",{class:"txt"}, rich(cm.text, cm.mentions))),
+        h("div",{class:"bubble"}, h("div",{class:"who",text:w.name}),
+          orphanTo ? h("div",{class:"re-to", text:"↪ respondendo a " + orphanTo}) : null,
+          h("div",{class:"txt"}, rich(cm.text, cm.mentions))),
         h("div",{class:"meta"}, h("span",{title:dtf.format(cm.createdAt), text:when(cm.createdAt) + (cm.editedAt ? " · editado" : "")}),
+          S.canWrite ? h("button",{class:"reply-btn", onclick:() => { if (cm.replyTo && ids.has(cm.replyTo)) S.openReplies.add(cm.replyTo); else S.openReplies.add(cm.id); c.setReply(cm); }, text:"Responder"}) : null,
           cm.author === S.meId && S.canWrite ? h("button",{onclick:() => editComment(cm), text:"Editar"}) : null,
           cm.author !== S.meId && S.canWrite ? h("button",{onclick:() => reportContent("comment", p.id, cm.id), text:"Denunciar"}) : null,
-          canDelC ? h("button",{onclick:() => deleteComment(cm), text:"Excluir"}) : null))));
+          canDelC ? h("button",{onclick:() => deleteComment(cm), text:"Excluir"}) : null)));
+  };
+  for (const cm of shown){
+    nodes.push(cmtEl(cm, false));
+    const reps = repliesOf.get(cm.id) || [];
+    if (!reps.length) continue;
+    if (S.openReplies.has(cm.id) || reps.length === 1) reps.forEach(r => nodes.push(cmtEl(r, true)));
+    else nodes.push(h("button",{class:"more more-replies", onclick:() => { S.openReplies.add(cm.id); renderAll(); }, text:"↳ Ver " + plural(reps.length, "resposta", "respostas")}));
   }
   c.list.replaceChildren(...nodes);
   c.list.hidden = !nodes.length;
@@ -3905,6 +3950,7 @@ function computeNotifs(){
     for (const cm of list){
       if (cm.author === me) continue;
       if (prof(me).setor && (cm.teams || []).includes(prof(me).setor) && cm.author !== me) out.push({at:cm.createdAt, icon:"👥", text:prof(cm.author).name + " marcou o seu time (" + prof(me).setor.replace(/^CSC - /, "") + ") num comentário", go:() => openDetail(pid)});
+      else if (cm.replyToUser === me) out.push({at:cm.createdAt, icon:"↩️", text:prof(cm.author).name + " respondeu seu comentário: \"" + plainTxt(cm.text).slice(0, 60) + "\"", go:() => openDetail(pid)});
       else if ((cm.mentions || []).includes(me)) out.push({at:cm.createdAt, icon:"💬", text:prof(cm.author).name + " mencionou você num comentário", go:() => openDetail(pid)});
       else if (p.author === me) out.push({at:cm.createdAt, icon:"🗨️", text:prof(cm.author).name + " comentou: \"" + plainTxt(cm.text).slice(0, 60) + "\"", go:() => openDetail(pid)});
     }
